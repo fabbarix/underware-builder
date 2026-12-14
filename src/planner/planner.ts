@@ -5,8 +5,8 @@ import type { Engine } from "../engine";
 import type { Value } from "../params";
 import type { CatalogPart } from "../protocol";
 import {
-  KINDS, PITCH, bomOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, itemCells, newLayout,
-  parseLayout, placeable, tilesOf, uid, type Block, type Item, type Layout,
+  BED_PRESETS, CHANNEL_SETTINGS, KINDS, PITCH, PLATE_SETTINGS, bomOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, itemCells, newLayout,
+  parseLayout, placeable, tilesOf, uid, type Block, type Item, type Layout, type Setting,
 } from "./layout";
 
 type Tool = "select" | "paint" | "erase" | "block" | "place";
@@ -41,6 +41,7 @@ export class Planner {
   private labels: Record<string, string> = {};
   private files: Record<string, string> = {};
   private color: Record<string, string> = {};
+  private params: Record<string, string[] | undefined> = {};
   private undoStack: string[] = [];
 
   private side: HTMLElement;
@@ -57,6 +58,7 @@ export class Planner {
       this.labels[p.id] = p.label;
       this.files[p.id] = p.file;
       this.color[p.id] = PALETTE_COLORS[i % PALETTE_COLORS.length];
+      this.params[p.id] = p.params;
     }
     this.layout = this.load();
 
@@ -75,6 +77,7 @@ export class Planner {
     host.replaceChildren(this.side, this.stage);
 
     this.buildSide();
+    this.syncBedSelect();
     this.bindStage();
     new ResizeObserver(() => this.fit()).observe(this.stage);
     this.render();
@@ -123,6 +126,8 @@ export class Planner {
   // ------------------------------------------------------------ sidebar
   private deskInputs: Record<string, HTMLInputElement> = {};
   private syncDeskInputs() {
+    this.syncBedSelect();
+    this.renderSettings();
     const l = this.layout;
     const v: Record<string, number> = { dw: l.desk.w, dd: l.desk.d, bw: l.bed.w, bd: l.bed.d };
     for (const [k, inp] of Object.entries(this.deskInputs)) inp.value = String(v[k]);
@@ -184,6 +189,7 @@ export class Planner {
     const paint = el("section", { className: "psec" },
       el("h3", {}, "3. Baseplate"),
       el("div", { className: "prow" }, toolBtn("paint", "Paint", "Drag over cells to add baseplate"), toolBtn("erase", "Erase", "Drag over cells to remove baseplate"), fillBtn, clearBtn),
+      this.bedPicker(),
       el("div", { className: "prow" },
         num("bw", "Bed X", () => l().bed.w, (v) => (l().bed.w = v), PITCH),
         num("bd", "Bed Y", () => l().bed.d, (v) => (l().bed.d = v), PITCH)),
@@ -264,7 +270,77 @@ export class Planner {
       el("div", { className: "prow wrap" }, exportBtn),
       el("div", { className: "prow wrap" }, saveBtn, openBtn, linkBtn, newBtn, openInp),
     );
-    this.side.append(desk, blocks, paint, parts, out);
+    this.sections.settings = el("div", { className: "psettings" });
+    const settings = el("section", { className: "psec" },
+      el("h3", {}, "Shared settings"),
+      el("p", { className: "help" }, "Applied to every part in the plan. A part's own size settings still win."),
+      this.sections.settings);
+    this.side.append(desk, blocks, paint, parts, settings, out);
+    this.renderSettings();
+  }
+
+  private bedSelect!: HTMLSelectElement;
+  private bedPicker() {
+    const sel = el("select", { className: "bed-select" });
+    sel.append(el("option", { value: "" }, "Custom size"));
+    for (const [i, b] of BED_PRESETS.entries()) sel.append(el("option", { value: String(i) }, `${b.label} (${b.w} × ${b.d})`));
+    sel.onchange = () => {
+      const b = BED_PRESETS[Number(sel.value)];
+      if (!sel.value || !b) return;
+      this.checkpoint();
+      this.layout.bed = { w: b.w, d: b.d };
+      this.syncDeskInputs();
+      this.commit();
+    };
+    this.bedSelect = sel;
+    return el("label", { className: "pfield" }, el("span", {}, "Printer"), sel);
+  }
+  private syncBedSelect() {
+    if (!this.bedSelect) return;
+    const { w, d } = this.layout.bed;
+    const i = BED_PRESETS.findIndex((b) => b.w === w && b.d === d);
+    this.bedSelect.value = i < 0 ? "" : String(i);
+  }
+
+  private renderSettings() {
+    const host = this.sections.settings;
+    host.replaceChildren();
+    const g = (this.layout.globals ??= { channel: {}, plate: {} });
+    const field = (s: Setting, store: Record<string, Value>) => {
+      const cur = store[s.name] ?? s.initial;
+      const set = (v: Value) => {
+        this.checkpoint();
+        if (JSON.stringify(v) === JSON.stringify(s.initial)) delete store[s.name];
+        else store[s.name] = v;
+        this.commit();
+      };
+      let input: HTMLElement;
+      if (typeof s.initial === "boolean") {
+        const cb = el("input", { type: "checkbox", checked: Boolean(cur) });
+        cb.onchange = () => set(cb.checked);
+        return el("label", { className: "pfield check" }, cb, el("span", {}, s.label));
+      } else if (s.options) {
+        const sel = el("select");
+        for (const o of s.options) sel.append(el("option", { value: o, selected: o === cur }, o));
+        sel.onchange = () => set(sel.value);
+        input = sel;
+      } else if (typeof s.initial === "number") {
+        const inp = el("input", { type: "number", value: String(cur), min: String(s.min ?? ""), max: String(s.max ?? ""), step: String(s.step ?? "any") });
+        inp.onchange = () => set(Number(inp.value));
+        input = inp;
+      } else {
+        const inp = el("input", { type: "text", value: String(cur) });
+        inp.onchange = () => set(inp.value);
+        input = inp;
+      }
+      const f = el("label", { className: "pfield" }, el("span", {}, s.label), input);
+      if (s.help) f.append(el("span", { className: "help" }, s.help));
+      return f;
+    };
+    host.append(el("h4", {}, "Channels"));
+    for (const s of CHANNEL_SETTINGS) host.append(field(s, g.channel));
+    host.append(el("h4", {}, "Baseplate"));
+    for (const s of PLATE_SETTINGS) host.append(field(s, g.plate));
   }
 
   private setTool(t: Tool) {
@@ -340,7 +416,7 @@ export class Planner {
   }
 
   private renderBom() {
-    const { lines, screws } = bomOf(this.layout, this.files, this.labels);
+    const { lines, screws } = bomOf(this.layout, this.files, this.labels, this.params);
     const host = this.sections.bom;
     host.replaceChildren();
     if (!lines.length) {
@@ -415,6 +491,8 @@ export class Planner {
     const { x, y, scale } = this.view;
     const t = `translate(${x} ${y}) scale(${scale})`;
     for (const g of Object.values(this.layers)) g.setAttribute("transform", t);
+    // Keep labels the same size on screen at any zoom.
+    this.svgEl.style.setProperty("--u", String(1 / scale));
   }
   private toMm(e: { clientX: number; clientY: number }) {
     const r = this.svgEl.getBoundingClientRect();
@@ -631,7 +709,7 @@ export class Planner {
     for (let c = 0; c <= g.cols; c++) path.push(`M${g.ox + c * PITCH} ${g.oy}v${g.rows * PITCH}`);
     for (let r = 0; r <= g.rows; r++) path.push(`M${g.ox} ${g.oy + r * PITCH}h${g.cols * PITCH}`);
     L.append(svg("path", { d: path.join(""), class: "gridline" }));
-    const label = svg("text", { x: w / 2, y: -10, class: "dim" });
+    const label = svg("text", { x: w / 2, y: 0, dy: "-0.6em", class: "dim" });
     label.textContent = `${w} × ${d} mm · ${g.cols} × ${g.rows} cells`;
     L.append(label);
   }
@@ -648,7 +726,7 @@ export class Planner {
     }
     for (const t of tilesOf(this.layout)) {
       L.append(svg("rect", { x: g.ox + t.c0 * PITCH, y: g.oy + t.r0 * PITCH, width: t.cols * PITCH, height: t.rows * PITCH, class: "tile" }));
-      const tx = svg("text", { x: g.ox + t.c0 * PITCH + 4, y: g.oy + t.r0 * PITCH + 11, class: "tile-label" });
+      const tx = svg("text", { x: g.ox + t.c0 * PITCH + 3, y: g.oy + t.r0 * PITCH + 3, dy: "1em", class: "tile-label" });
       tx.textContent = t.id;
       L.append(tx);
     }
@@ -726,7 +804,7 @@ export class Planner {
   }
 
   private async exportZip(btn: HTMLButtonElement) {
-    const { lines } = bomOf(this.layout, this.files, this.labels);
+    const { lines } = bomOf(this.layout, this.files, this.labels, this.params);
     if (!lines.length) return this.flash("Nothing to export yet.", "error");
     const { problems } = checkLayout(this.layout, this.labels);
     btn.disabled = true;
@@ -740,7 +818,7 @@ export class Planner {
         files[name] = new Uint8Array(res.data);
         bom.push(`${line.qty} x ${line.label}  ->  ${name}`);
       }
-      const { screws } = bomOf(this.layout, this.files, this.labels);
+      const { screws } = bomOf(this.layout, this.files, this.labels, this.params);
       bom.push("", `${screws} screws (countersunk, about 4 mm) to fix the baseplates under the desk.`);
       if (problems.length) bom.push("", "Warnings:", ...problems.map((p) => `- ${p.text}`));
       files["parts-list.txt"] = strToU8(bom.join("\n") + "\n");

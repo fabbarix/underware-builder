@@ -11,6 +11,8 @@ export interface Layout {
   version: 1;
   desk: { w: number; d: number };
   bed: { w: number; d: number };
+  /** Settings shared by every channel / every baseplate tile (only values that differ from the defaults). */
+  globals?: { channel: Record<string, Value>; plate: Record<string, Value> };
   blocks: Block[];
   /** Painted cells as "col,row". */
   cells: string[];
@@ -21,10 +23,49 @@ export const newLayout = (): Layout => ({
   version: 1,
   desk: { w: 1400, d: 700 },
   bed: { w: 256, d: 256 },
+  globals: { channel: {}, plate: {} },
   blocks: [],
   cells: [],
   items: [],
 });
+
+// ------------------------------------------------------------------ shared settings
+
+export interface Setting { name: string; label: string; initial: Value; min?: number; max?: number; step?: number; options?: string[]; help?: string }
+
+/** Channel settings applied to every part that has them (a part's own value wins). */
+export const CHANNEL_SETTINGS: Setting[] = [
+  { name: "Channel_Total_Height", label: "Channel height (mm)", initial: 22, min: 10, max: 72, step: 6, help: "The Gridfinity feet add 4.75 mm on top. Parts with their own height settings (bridges, height and width changes) keep those." },
+  { name: "Number_of_Cord_Cutouts", label: "Cord cutouts per part", initial: 0, min: 0, max: 20, step: 1 },
+  { name: "Cord_Side_Cutouts", label: "Cutout side", initial: "Both Sides", options: ["Left Side", "Right Side", "Both Sides", "None", "Left Side Top", "Right Side Top"] },
+  { name: "Cord_Cutout_Width", label: "Cutout width (mm)", initial: 12, min: 4, max: 30, step: 1 },
+  { name: "Distance_Between_Cutouts", label: "Cutout spacing (mm)", initial: 28, min: 10, max: 200, step: 1 },
+  { name: "Decorative", label: "Decorative profile", initial: false },
+  { name: "Global_Color", label: "Preview colour", initial: "SlateBlue" },
+];
+
+/** Gridfinity Extended baseplate settings applied to every tile. */
+export const PLATE_SETTINGS: Setting[] = [
+  { name: "Center_Screw_Enabled", label: "Screw hole in each cell", initial: true },
+  { name: "Corner_Screw_Enabled", label: "Screw holes in cell corners", initial: false },
+  { name: "Connector_Clip_Enabled", label: "Clips between tiles", initial: true },
+  { name: "Connector_Clip_Size", label: "Clip size (mm)", initial: 10, min: 4, max: 20, step: 0.5 },
+  { name: "Connector_Clip_Tolerance", label: "Clip tolerance (mm)", initial: 0.1, min: 0, max: 0.5, step: 0.05, help: "Raise it if the clips are too tight on your printer." },
+];
+
+export interface BedPreset { label: string; w: number; d: number }
+export const BED_PRESETS: BedPreset[] = [
+  { label: "Bambu Lab A1 mini", w: 180, d: 180 },
+  { label: "Bambu Lab A1 / P1S / X1C", w: 256, d: 256 },
+  { label: "Prusa MINI+", w: 180, d: 180 },
+  { label: "Prusa MK4S", w: 250, d: 210 },
+  { label: "Prusa CORE One", w: 250, d: 220 },
+  { label: "Creality Ender-3 V3 SE", w: 220, d: 220 },
+  { label: "Creality K1 Max", w: 300, d: 300 },
+  { label: "Voron 2.4 (350)", w: 350, d: 350 },
+];
+
+export const globalsOf = (l: Layout) => l.globals ?? { channel: {}, plate: {} };
 
 export const uid = () => Math.random().toString(36).slice(2, 9);
 export const cellKey = (c: number, r: number) => `${c},${r}`;
@@ -224,8 +265,10 @@ function tileIn(painted: Set<string>, tc0: number, tr0: number, tw: number, th: 
 }
 
 /** Settings for Gridfinity Extended's baseplate: screw holes for the desk and clips between tiles. */
-export function tileDefines(t: Tile) {
-  const d = [`Width=[${t.cols},0]`, `Depth=[${t.rows},0]`, "Center_Screw_Enabled=true", "Connector_Clip_Enabled=true"];
+export function tileDefines(t: Tile, l: Layout) {
+  const plate = globalsOf(l).plate;
+  const d = [`Width=[${t.cols},0]`, `Depth=[${t.rows},0]`];
+  for (const s of PLATE_SETTINGS) d.push(`${s.name}=${scadLiteral(plate[s.name] ?? s.initial)}`);
   if (t.mask.length) {
     d.push("Custom_Grid_Enabled=true");
     for (let i = 0; i < 7; i++) {
@@ -240,11 +283,15 @@ export function tileDefines(t: Tile) {
 
 export interface BomLine { key: string; kind: "plate" | "part"; label: string; file: string; defines: string[]; qty: number; filename: string }
 
-export function itemDefines(it: Item) {
-  return Object.entries(it.values).map(([k, v]) => `${k}=${scadLiteral(v)}`).sort();
+/** -D settings for a placed part: shared channel settings it has, then its own sizes. */
+export function itemDefines(it: Item, l: Layout, partParams?: string[]) {
+  const vals: Record<string, Value> = {};
+  for (const [k, v] of Object.entries(globalsOf(l).channel)) if (!partParams || partParams.includes(k)) vals[k] = v;
+  Object.assign(vals, it.values);
+  return Object.entries(vals).map(([k, v]) => `${k}=${scadLiteral(v)}`).sort();
 }
 
-export function bomOf(l: Layout, files: Record<string, string>, labels: Record<string, string>): { lines: BomLine[]; screws: number } {
+export function bomOf(l: Layout, files: Record<string, string>, labels: Record<string, string>, params: Record<string, string[] | undefined> = {}): { lines: BomLine[]; screws: number } {
   const map = new Map<string, BomLine>();
   const add = (line: Omit<BomLine, "qty">) => {
     const e = map.get(line.key);
@@ -253,14 +300,15 @@ export function bomOf(l: Layout, files: Record<string, string>, labels: Record<s
   };
   let screws = 0;
   for (const t of tilesOf(l)) {
-    const defines = tileDefines(t);
+    const defines = tileDefines(t, l);
     const shape = t.mask.length ? ` (${t.count} cells)` : "";
     add({ key: `plate|${defines.join("|")}`, kind: "plate", label: `Baseplate ${t.cols} × ${t.rows}${shape}`, file: "gridfinity_baseplate.scad", defines,
       filename: `baseplate_${t.cols}x${t.rows}${t.mask.length ? `_${t.mask.join("-")}` : ""}` });
-    screws += t.count;
+    const plate = globalsOf(l).plate;
+    screws += (plate.Center_Screw_Enabled ?? true) ? t.count : 0;
   }
   for (const it of l.items) {
-    const defines = itemDefines(it);
+    const defines = itemDefines(it, l, params[it.part]);
     const size = Object.values(it.values).filter((v) => typeof v === "number").join("-");
     add({ key: `part|${it.part}|${defines.join("|")}`, kind: "part", label: `${labels[it.part] ?? it.part}${size ? ` · ${size.replace(/-/g, " × ")}` : ""}`,
       file: files[it.part] ?? "", defines, filename: `${it.part}_${size || "default"}` });
@@ -274,5 +322,5 @@ export function parseLayout(json: unknown): Layout {
   const o = json as Partial<Layout>;
   if (!o || o.version !== 1 || !o.desk || !Array.isArray(o.cells)) throw new Error("Not a desk layout file");
   const base = newLayout();
-  return { ...base, ...o, bed: o.bed ?? base.bed, blocks: o.blocks ?? [], items: o.items ?? [] } as Layout;
+  return { ...base, ...o, bed: o.bed ?? base.bed, globals: o.globals ?? base.globals, blocks: o.blocks ?? [], items: o.items ?? [] } as Layout;
 }

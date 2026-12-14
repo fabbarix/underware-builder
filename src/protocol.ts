@@ -30,4 +30,6 @@ export interface CatalogPart {
   file: string;
   label: string;
   heavy: boolean;
+  /** Customizer parameter names, from npm run setup. */
+  params?: string[];
 }

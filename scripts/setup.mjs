@@ -186,7 +186,12 @@ function setupModels() {
     if (existsSync(path.join(src, f))) copyFileSync(path.join(src, f), path.join(dst, f));
     const id = f.replace(/^monokini_/, "").replace(/\.scad$/, "");
     const size = statSync(path.join(dst, f)).size;
-    parts.push({ id, file: f, label: LABELS[id] ?? id.replace(/_/g, " "), heavy: size > 60_000 && id !== "gridfinity_baseplate" });
+    // Customizer parameter names (top-level assignments before [Hidden]), so the
+    // planner knows which shared settings apply to which part.
+    const text = readFileSync(path.join(dst, f), "utf8");
+    const visible = text.split(/\/\*\s*\[Hidden\]\s*\*\//)[0];
+    const params = [...new Set([...visible.matchAll(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)].map((m) => m[1]))];
+    parts.push({ id, file: f, label: LABELS[id] ?? id.replace(/_/g, " "), heavy: size > 60_000 && id !== "gridfinity_baseplate", params });
   }
   writeFileSync(path.join(dst, "catalog.json"), JSON.stringify({ parts }, null, 2));
   log(`models: ${parts.length} parts`);
