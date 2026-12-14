@@ -3,6 +3,7 @@
 //   public/openscad/  OpenSCAD WebAssembly engine (openscad.js + openscad.wasm)
 //   public/libs/BOSL2.zip  BOSL2 library (.scad files only), pinned commit
 //   public/fonts.zip  fontconfig + Liberation fonts for text()
+//   public/libs/underware.zip  the shared Gridfinity adapter in lib/ (include <underware/...>)
 //   public/models/    the monokini .scad parts + catalog.json
 //
 // Usage: node scripts/setup.mjs [--engine=official|npm] [--force]
@@ -27,6 +28,9 @@ export const OPENSCAD_WASM_URL =
   process.env.OPENSCAD_WASM_URL ?? "https://files.openscad.org/rc/OpenSCAD-2026.11-RC1-WebAssembly-web.zip";
 const BOSL2_REPO = "https://github.com/BelfrySCAD/BOSL2.git";
 const BOSL2_COMMIT = process.env.BOSL2_COMMIT ?? "5f7d7e5c4a591b39a9b3e94334a08afbb36dd35e";
+// Gridfinity Extended (GPL-3.0) supplies the baseplate; its single-file "combined" build is used as a part.
+const GFE_REPO = "https://github.com/ostat/gridfinity_extended_openscad.git";
+const GFE_COMMIT = process.env.GFE_COMMIT ?? "94d5a3e2d39e0b90894c042a255fc487cfcc9197";
 
 const log = (...m) => console.log("[setup]", ...m);
 
@@ -114,6 +118,20 @@ function setupBosl2() {
   log(`BOSL2 ${BOSL2_COMMIT.slice(0, 10)}: ${Object.keys(files).length} files`);
 }
 
+// ---------------------------------------------------------------- Gridfinity Extended baseplate
+function setupGridfinityBaseplate() {
+  const cache = path.join(ROOT, ".cache", "gridfinity_extended");
+  if (!existsSync(path.join(cache, ".git"))) {
+    mkdirSync(path.dirname(cache), { recursive: true });
+    execFileSync("git", ["clone", "--quiet", GFE_REPO, cache], { stdio: "inherit" });
+  } else if (execFileSync("git", ["-C", cache, "rev-parse", "HEAD"]).toString().trim() !== GFE_COMMIT) {
+    execFileSync("git", ["-C", cache, "fetch", "--quiet", "origin"], { stdio: "inherit" });
+  }
+  execFileSync("git", ["-C", cache, "checkout", "--quiet", GFE_COMMIT], { stdio: "inherit" });
+  copyFileSync(path.join(cache, "combined", "gridfinity_baseplate.scad"), path.join(PUBLIC, "models", "gridfinity_baseplate.scad"));
+  log(`Gridfinity Extended baseplate ${GFE_COMMIT.slice(0, 10)}`);
+}
+
 // ---------------------------------------------------------------- fonts
 async function setupFonts() {
   const out = path.join(PUBLIC, "fonts.zip");
@@ -153,6 +171,7 @@ const LABELS = {
   diagonal_channel: "Diagonal channel",
   mitre_channel: "Mitre channel",
   text_label: "Text label",
+  gridfinity_baseplate: "Gridfinity baseplate",
 };
 
 function setupModels() {
@@ -161,15 +180,26 @@ function setupModels() {
   rmSync(dst, { recursive: true, force: true });
   mkdirSync(dst, { recursive: true });
   const parts = [];
-  for (const f of readdirSync(src).sort()) {
+  setupGridfinityBaseplate();
+  for (const f of [...readdirSync(src).filter((f) => f.endsWith(".scad")), "gridfinity_baseplate.scad"].sort()) {
     if (!f.endsWith(".scad")) continue;
-    copyFileSync(path.join(src, f), path.join(dst, f));
+    if (existsSync(path.join(src, f))) copyFileSync(path.join(src, f), path.join(dst, f));
     const id = f.replace(/^monokini_/, "").replace(/\.scad$/, "");
-    const size = statSync(path.join(src, f)).size;
-    parts.push({ id, file: f, label: LABELS[id] ?? id.replace(/_/g, " "), heavy: size > 60_000 });
+    const size = statSync(path.join(dst, f)).size;
+    // Customizer parameter names (top-level assignments before [Hidden]), so the
+    // planner knows which shared settings apply to which part.
+    const text = readFileSync(path.join(dst, f), "utf8");
+    const visible = text.split(/\/\*\s*\[Hidden\]\s*\*\//)[0];
+    const params = [...new Set([...visible.matchAll(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)].map((m) => m[1]))];
+    parts.push({ id, file: f, label: LABELS[id] ?? id.replace(/_/g, " "), heavy: size > 60_000 && id !== "gridfinity_baseplate", params });
   }
   writeFileSync(path.join(dst, "catalog.json"), JSON.stringify({ parts }, null, 2));
   log(`models: ${parts.length} parts`);
+  const lib = {};
+  for (const f of readdirSync(path.join(ROOT, "lib"))) if (f.endsWith(".scad")) lib[f] = readFileSync(path.join(ROOT, "lib", f));
+  mkdirSync(path.join(PUBLIC, "libs"), { recursive: true });
+  writeFileSync(path.join(PUBLIC, "libs", "underware.zip"), zipSync(lib, { level: 9 }));
+  log(`underware lib: ${Object.keys(lib).length} files`);
 }
 
 await setupEngine();

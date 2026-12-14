@@ -10,17 +10,22 @@
   <body>
     <header class="topbar">
       <h1>Underware Customizer</h1>
-      <div class="part-picker">
+      <nav class="tabs" role="tablist">
+        <button id="tab-plan" role="tab" class="tab">Desk planner</button>
+        <button id="tab-part" role="tab" class="tab">Part editor</button>
+      </nav>
+      <div class="part-picker editor-only">
         <span aria-hidden="true">Part</span>
         <div id="part"></div>
       </div>
       <div class="spacer"></div>
-      <label class="auto"><input type="checkbox" id="auto" checked /> Auto-render</label>
-      <button id="render" class="primary">Render</button>
-      <button id="stl" disabled>Download STL</button>
-      <button id="threemf" disabled>Download 3MF</button>
+      <label class="auto editor-only"><input type="checkbox" id="auto" checked /> Auto-render</label>
+      <button id="render" class="primary editor-only">Render</button>
+      <button id="stl" class="editor-only" disabled>Download STL</button>
+      <button id="threemf" class="editor-only" disabled>Download 3MF</button>
     </header>
-    <main>
+    <main id="planner" class="planner" hidden></main>
+    <main id="editor" hidden>
       <aside id="sidebar">
         <div class="sidebar-head">
           <strong>Parameters</strong>
@@ -43,7 +48,7 @@
     </main>
     <footer>
       <span id="engine-label"></span>
-      <span>Parts: Monokini by Pedro Leite, inspired by Underware 2.0 (Hands on Katie, BlackjackDuck). CC BY-NC-SA 4.0.</span>
+      <span>Parts: Monokini by Pedro Leite, inspired by Underware 2.0 (Hands on Katie, BlackjackDuck), CC BY-NC-SA 4.0, adapted to Gridfinity. Baseplate: Gridfinity Extended by ostat, GPL-3.0.</span>
     </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>

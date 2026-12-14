@@ -1,0 +1,855 @@
+// Desk planner: set the desk size, draw blockings (legs, crossbars), paint the
+// Gridfinity cells that get baseplates, then drop channels onto them.
+import { deflateSync, inflateSync, strFromU8, strToU8, zipSync } from "fflate";
+import type { Engine } from "../engine";
+import type { Value } from "../params";
+import type { CatalogPart } from "../protocol";
+import {
+  BED_PRESETS, CHANNEL_SETTINGS, KINDS, PITCH, PLATE_SETTINGS, bomOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, itemCells, newLayout,
+  parseLayout, placeable, tilesOf, uid, type Block, type Item, type Layout, type Setting,
+} from "./layout";
+
+type Tool = "select" | "paint" | "erase" | "block" | "place";
+const SVGNS = "http://www.w3.org/2000/svg";
+const STORE = "underware-desk-plan";
+
+const PALETTE_COLORS = ["#5b4bc4", "#1f8a70", "#c2571a", "#2a6fb0", "#a3336d", "#6b7d1a", "#8a5a12", "#3b7f8f"];
+
+export interface PlannerDeps {
+  engine: Engine;
+  parts: CatalogPart[];
+  thumb: (p: CatalogPart) => string;
+  openInEditor: (partId: string, values: Record<string, Value>) => void;
+}
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
+  const e = Object.assign(document.createElement(tag), props) as HTMLElementTagNameMap[K];
+  e.append(...kids);
+  return e;
+};
+const svg = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}) => {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  return e;
+};
+
+export class Planner {
+  private layout: Layout;
+  private tool: Tool = "paint";
+  private selected: { kind: "item" | "block"; id: string } | null = null;
+  private placing: Item | null = null;
+  private labels: Record<string, string> = {};
+  private files: Record<string, string> = {};
+  private color: Record<string, string> = {};
+  private params: Record<string, string[] | undefined> = {};
+  private undoStack: string[] = [];
+
+  private side: HTMLElement;
+  private stage: HTMLElement;
+  private svgEl: SVGSVGElement;
+  private layers: Record<"desk" | "cells" | "blocks" | "items" | "ghost", SVGGElement>;
+  private view = { x: 0, y: 0, scale: 1 };
+  private drag: null | { mode: "paint" | "erase" | "block" | "move" | "pan"; x0: number; y0: number; id?: string; dc?: number; dr?: number; sx?: number; sy?: number; snapshot?: string } = null;
+  private statusEl: HTMLElement;
+  private sections: Record<string, HTMLElement> = {};
+
+  constructor(private host: HTMLElement, private deps: PlannerDeps) {
+    for (const [i, p] of deps.parts.entries()) {
+      this.labels[p.id] = p.label;
+      this.files[p.id] = p.file;
+      this.color[p.id] = PALETTE_COLORS[i % PALETTE_COLORS.length];
+      this.params[p.id] = p.params;
+    }
+    this.layout = this.load();
+
+    this.side = el("aside", { className: "planner-side" });
+    this.stage = el("section", { className: "planner-stage" });
+    this.svgEl = svg("svg", { class: "planner-svg" });
+    this.layers = {
+      desk: svg("g"), cells: svg("g"), blocks: svg("g"), items: svg("g"), ghost: svg("g", { "pointer-events": "none" }),
+    };
+    this.svgEl.append(this.layers.desk, this.layers.cells, this.layers.blocks, this.layers.items, this.layers.ghost);
+    this.statusEl = el("div", { className: "status planner-status" });
+    this.statusEl.hidden = true;
+    const hint = el("div", { className: "planner-hint" });
+    hint.innerHTML = "Drag to paint · <kbd>R</kbd> rotate · <kbd>Del</kbd> delete · <kbd>Ctrl Z</kbd> undo · scroll to zoom · drag with right button to pan";
+    this.stage.append(this.svgEl, this.statusEl, hint);
+    host.replaceChildren(this.side, this.stage);
+
+    this.buildSide();
+    this.syncBedSelect();
+    this.bindStage();
+    new ResizeObserver(() => this.fit()).observe(this.stage);
+    this.render();
+  }
+
+  // ------------------------------------------------------------ persistence
+  private load(): Layout {
+    const h = new URLSearchParams(location.hash.slice(1)).get("plan");
+    if (h) {
+      try {
+        return parseLayout(JSON.parse(strFromU8(inflateSync(b64urlDecode(h)))));
+      } catch { /* fall through */ }
+    }
+    try {
+      const s = localStorage.getItem(STORE);
+      if (s) return parseLayout(JSON.parse(s));
+    } catch { /* ignore */ }
+    return newLayout();
+  }
+  private save() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify(this.layout));
+    } catch { /* storage full or blocked */ }
+  }
+  private commit() {
+    this.save();
+    this.render();
+  }
+  private checkpoint() {
+    this.undoStack.push(JSON.stringify(this.layout));
+    if (this.undoStack.length > 100) this.undoStack.shift();
+  }
+  private undo() {
+    const s = this.undoStack.pop();
+    if (!s) return;
+    this.layout = JSON.parse(s);
+    this.selected = null;
+    this.syncDeskInputs();
+    this.commit();
+  }
+  shareLink() {
+    const data = b64urlEncode(deflateSync(strToU8(JSON.stringify(this.layout)), { level: 9 }));
+    return `${location.href.split("#")[0]}#plan=${data}`;
+  }
+
+  // ------------------------------------------------------------ sidebar
+  private deskInputs: Record<string, HTMLInputElement> = {};
+  private syncDeskInputs() {
+    this.syncBedSelect();
+    this.renderSettings();
+    const l = this.layout;
+    const v: Record<string, number> = { dw: l.desk.w, dd: l.desk.d, bw: l.bed.w, bd: l.bed.d };
+    for (const [k, inp] of Object.entries(this.deskInputs)) inp.value = String(v[k]);
+  }
+
+  private buildSide() {
+    const num = (key: string, label: string, get: () => number, set: (v: number) => void, min: number) => {
+      const inp = el("input", { type: "number", min: String(min), step: "1", value: String(get()) });
+      inp.onchange = () => {
+        const v = Math.max(min, Number(inp.value) || min);
+        this.checkpoint();
+        set(v);
+        inp.value = String(v);
+        this.commit();
+        this.fit();
+      };
+      this.deskInputs[key] = inp;
+      return el("label", { className: "pfield" }, el("span", {}, label), inp, el("span", { className: "unit" }, "mm"));
+    };
+    const l = () => this.layout;
+
+    const desk = el("section", { className: "psec" },
+      el("h3", {}, "1. Desk"),
+      el("div", { className: "prow" },
+        num("dw", "Width", () => l().desk.w, (v) => (l().desk.w = v), PITCH),
+        num("dd", "Depth", () => l().desk.d, (v) => (l().desk.d = v), PITCH)),
+      el("p", { className: "help" }, "Drawn as seen from below the desk. The grid is 42 mm Gridfinity, centred on the desk."),
+    );
+
+    const toolBtn = (t: Tool, label: string, title: string) => {
+      const b = el("button", { type: "button", className: "tool", title }, label);
+      b.dataset.tool = t;
+      b.onclick = () => this.setTool(t);
+      return b;
+    };
+    const blocks = el("section", { className: "psec" },
+      el("h3", {}, "2. Blockings"),
+      el("div", { className: "prow" }, toolBtn("block", "Draw blocking", "Drag a rectangle for a leg, crossbar or drawer")),
+      el("p", { className: "help" }, "Legs, crossbars, drawers: anything a plate can't go on. Select one to type its exact size."),
+    );
+    this.sections.blockEdit = el("div");
+    blocks.append(this.sections.blockEdit);
+
+    const fillBtn = el("button", { type: "button", title: "Paint every free cell" }, "Fill free");
+    fillBtn.onclick = () => {
+      this.checkpoint();
+      const g = gridOf(this.layout);
+      const cells: string[] = [];
+      for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) if (!cellBlocked(this.layout, g, c, r)) cells.push(cellKey(c, r));
+      this.layout.cells = cells;
+      this.commit();
+    };
+    const clearBtn = el("button", { type: "button" }, "Clear");
+    clearBtn.onclick = () => {
+      this.checkpoint();
+      this.layout.cells = [];
+      this.commit();
+    };
+    const paint = el("section", { className: "psec" },
+      el("h3", {}, "3. Baseplate"),
+      el("div", { className: "prow" }, toolBtn("paint", "Paint", "Drag over cells to add baseplate"), toolBtn("erase", "Erase", "Drag over cells to remove baseplate"), fillBtn, clearBtn),
+      this.bedPicker(),
+      el("div", { className: "prow" },
+        num("bw", "Bed X", () => l().bed.w, (v) => (l().bed.w = v), PITCH),
+        num("bd", "Bed Y", () => l().bed.d, (v) => (l().bed.d = v), PITCH)),
+      el("p", { className: "help" }, "Painted cells are split into tiles that fit your print bed (at most 7 × 7 cells each), joined with clips and screwed to the desk."),
+    );
+
+    const pal = el("div", { className: "palette" });
+    for (const p of this.deps.parts) {
+      if (!placeable(p.id)) continue;
+      const b = el("button", { type: "button", className: "pal", title: `Place ${p.label}`, draggable: true },
+        el("span", { className: "pal-thumb" }, el("img", { src: this.deps.thumb(p), alt: "", loading: "lazy" })),
+        el("span", {}, p.label));
+      b.style.setProperty("--c", this.color[p.id]);
+      b.onclick = () => this.startPlacing(p.id);
+      b.ondragstart = (e) => {
+        e.dataTransfer?.setData("text/x-part", p.id);
+        this.startPlacing(p.id);
+      };
+      pal.append(b);
+    }
+    const parts = el("section", { className: "psec" },
+      el("h3", {}, "4. Channels"),
+      el("div", { className: "prow" }, toolBtn("select", "Select / move", "Select, move and rotate parts")),
+      pal,
+    );
+    this.sections.itemEdit = el("div");
+    parts.append(this.sections.itemEdit);
+
+    this.sections.bom = el("div");
+    this.sections.problems = el("div");
+    const exportBtn = el("button", { type: "button", className: "primary" }, "Download all STLs (.zip)");
+    exportBtn.onclick = () => void this.exportZip(exportBtn);
+    const saveBtn = el("button", { type: "button" }, "Save plan");
+    saveBtn.onclick = () => download(strToU8(JSON.stringify(this.layout, null, 2)), "desk-plan.json", "application/json");
+    const openInp = el("input", { type: "file", accept: ".json,application/json" });
+    openInp.hidden = true;
+    openInp.onchange = async () => {
+      const f = openInp.files?.[0];
+      if (!f) return;
+      try {
+        const next = parseLayout(JSON.parse(await f.text()));
+        this.checkpoint();
+        this.layout = next;
+        this.selected = null;
+        this.syncDeskInputs();
+        this.commit();
+        this.fit();
+      } catch (e) {
+        this.flash((e as Error).message, "error");
+      }
+      openInp.value = "";
+    };
+    const openBtn = el("button", { type: "button" }, "Open plan…");
+    openBtn.onclick = () => openInp.click();
+    const linkBtn = el("button", { type: "button" }, "Copy link");
+    linkBtn.onclick = async () => {
+      const url = this.shareLink();
+      try {
+        await navigator.clipboard.writeText(url);
+        this.flash("Link to this plan copied.");
+      } catch {
+        history.replaceState(null, "", url);
+        this.flash("Copy the address bar to share this plan.");
+      }
+    };
+    const newBtn = el("button", { type: "button", className: "link" }, "Start over");
+    newBtn.onclick = () => {
+      this.checkpoint();
+      this.layout = newLayout();
+      this.selected = null;
+      this.syncDeskInputs();
+      this.commit();
+      this.fit();
+    };
+    const out = el("section", { className: "psec" },
+      el("h3", {}, "5. Parts list"),
+      this.sections.problems, this.sections.bom,
+      el("div", { className: "prow wrap" }, exportBtn),
+      el("div", { className: "prow wrap" }, saveBtn, openBtn, linkBtn, newBtn, openInp),
+    );
+    this.sections.settings = el("div", { className: "psettings" });
+    const settings = el("section", { className: "psec" },
+      el("h3", {}, "Shared settings"),
+      el("p", { className: "help" }, "Applied to every part in the plan. A part's own size settings still win."),
+      this.sections.settings);
+    this.side.append(desk, blocks, paint, parts, settings, out);
+    this.renderSettings();
+  }
+
+  private bedSelect!: HTMLSelectElement;
+  private bedPicker() {
+    const sel = el("select", { className: "bed-select" });
+    sel.append(el("option", { value: "" }, "Custom size"));
+    for (const [i, b] of BED_PRESETS.entries()) sel.append(el("option", { value: String(i) }, `${b.label} (${b.w} × ${b.d})`));
+    sel.onchange = () => {
+      const b = BED_PRESETS[Number(sel.value)];
+      if (!sel.value || !b) return;
+      this.checkpoint();
+      this.layout.bed = { w: b.w, d: b.d };
+      this.syncDeskInputs();
+      this.commit();
+    };
+    this.bedSelect = sel;
+    return el("label", { className: "pfield" }, el("span", {}, "Printer"), sel);
+  }
+  private syncBedSelect() {
+    if (!this.bedSelect) return;
+    const { w, d } = this.layout.bed;
+    const i = BED_PRESETS.findIndex((b) => b.w === w && b.d === d);
+    this.bedSelect.value = i < 0 ? "" : String(i);
+  }
+
+  private renderSettings() {
+    const host = this.sections.settings;
+    host.replaceChildren();
+    const g = (this.layout.globals ??= { channel: {}, plate: {} });
+    const field = (s: Setting, store: Record<string, Value>) => {
+      const cur = store[s.name] ?? s.initial;
+      const set = (v: Value) => {
+        this.checkpoint();
+        if (JSON.stringify(v) === JSON.stringify(s.initial)) delete store[s.name];
+        else store[s.name] = v;
+        this.commit();
+      };
+      let input: HTMLElement;
+      if (typeof s.initial === "boolean") {
+        const cb = el("input", { type: "checkbox", checked: Boolean(cur) });
+        cb.onchange = () => set(cb.checked);
+        return el("label", { className: "pfield check" }, cb, el("span", {}, s.label));
+      } else if (s.options) {
+        const sel = el("select");
+        for (const o of s.options) sel.append(el("option", { value: o, selected: o === cur }, o));
+        sel.onchange = () => set(sel.value);
+        input = sel;
+      } else if (typeof s.initial === "number") {
+        const inp = el("input", { type: "number", value: String(cur), min: String(s.min ?? ""), max: String(s.max ?? ""), step: String(s.step ?? "any") });
+        inp.onchange = () => set(Number(inp.value));
+        input = inp;
+      } else {
+        const inp = el("input", { type: "text", value: String(cur) });
+        inp.onchange = () => set(inp.value);
+        input = inp;
+      }
+      const f = el("label", { className: "pfield" }, el("span", {}, s.label), input);
+      if (s.help) f.append(el("span", { className: "help" }, s.help));
+      return f;
+    };
+    host.append(el("h4", {}, "Channels"));
+    for (const s of CHANNEL_SETTINGS) host.append(field(s, g.channel));
+    host.append(el("h4", {}, "Baseplate"));
+    for (const s of PLATE_SETTINGS) host.append(field(s, g.plate));
+  }
+
+  private setTool(t: Tool) {
+    this.tool = t;
+    if (t !== "place") {
+      this.placing = null;
+      this.layers.ghost.replaceChildren();
+    }
+    for (const b of this.side.querySelectorAll<HTMLButtonElement>("button.tool")) b.classList.toggle("on", b.dataset.tool === t);
+    this.svgEl.dataset.tool = t;
+  }
+
+  private startPlacing(partId: string) {
+    this.placing = { id: uid(), part: partId, c: 0, r: 0, rot: 0, values: defaultValues(partId) };
+    this.setTool("place");
+    this.selected = null;
+    this.renderSide();
+  }
+
+  private renderItemEdit() {
+    const host = this.sections.itemEdit;
+    host.replaceChildren();
+    const it = this.selected?.kind === "item" ? this.layout.items.find((i) => i.id === this.selected!.id) : undefined;
+    if (!it) return;
+    const kind = KINDS[it.part];
+    const box = el("div", { className: "pedit" }, el("strong", {}, this.labels[it.part] ?? it.part));
+    for (const [name, label] of kind.params) {
+      const inp = el("input", { type: "number", step: "1", value: String(it.values[name] ?? 1) });
+      inp.onchange = () => {
+        this.checkpoint();
+        it.values[name] = Number(inp.value);
+        this.commit();
+      };
+      box.append(el("label", { className: "pfield" }, el("span", {}, label), inp));
+    }
+    const rot = el("button", { type: "button" }, "Rotate (R)");
+    rot.onclick = () => this.rotateSelected();
+    const del = el("button", { type: "button" }, "Delete");
+    del.onclick = () => this.deleteSelected();
+    const edit = el("button", { type: "button", title: "Open this part in the part editor to change its other settings" }, "Customize…");
+    edit.onclick = () => this.deps.openInEditor(it.part, it.values);
+    box.append(el("div", { className: "prow wrap" }, rot, del, edit));
+    host.append(box);
+  }
+
+  private renderBlockEdit() {
+    const host = this.sections.blockEdit;
+    host.replaceChildren();
+    const b = this.selected?.kind === "block" ? this.layout.blocks.find((x) => x.id === this.selected!.id) : undefined;
+    if (!b) return;
+    const box = el("div", { className: "pedit" });
+    const label = el("input", { type: "text", value: b.label });
+    label.onchange = () => {
+      this.checkpoint();
+      b.label = label.value;
+      this.commit();
+    };
+    box.append(el("label", { className: "pfield" }, el("span", {}, "Name"), label));
+    const row = el("div", { className: "prow wrap" });
+    for (const k of ["x", "y", "w", "h"] as const) {
+      const inp = el("input", { type: "number", step: "1", value: String(Math.round(b[k])) });
+      inp.onchange = () => {
+        this.checkpoint();
+        b[k] = Math.max(k === "w" || k === "h" ? 1 : -1e6, Number(inp.value) || 0);
+        this.commit();
+      };
+      row.append(el("label", { className: "pfield small" }, el("span", {}, { x: "X", y: "Y", w: "Width", h: "Depth" }[k]), inp));
+    }
+    const del = el("button", { type: "button" }, "Delete");
+    del.onclick = () => this.deleteSelected();
+    box.append(row, el("div", { className: "prow" }, del));
+    host.append(box);
+  }
+
+  private renderBom() {
+    const { lines, screws } = bomOf(this.layout, this.files, this.labels, this.params);
+    const host = this.sections.bom;
+    host.replaceChildren();
+    if (!lines.length) {
+      host.append(el("p", { className: "help" }, "Paint some cells and place channels to see what to print."));
+      return;
+    }
+    const table = el("table", { className: "bom" });
+    for (const line of lines) table.append(el("tr", {}, el("td", { className: "qty" }, `${line.qty}×`), el("td", {}, line.label)));
+    const cells = this.layout.cells.length;
+    host.append(table, el("p", { className: "help" }, `${cells} cells (${((cells * PITCH * PITCH) / 1e6).toFixed(2)} m²), ${screws} screws to fix the plates.`));
+  }
+
+  private renderProblems() {
+    const { problems } = checkLayout(this.layout, this.labels);
+    const host = this.sections.problems;
+    host.replaceChildren();
+    if (!problems.length) return;
+    const ul = el("ul", { className: "problems" });
+    for (const p of problems) {
+      const li = el("li", {}, p.text);
+      if (p.itemId) li.onclick = () => this.select({ kind: "item", id: p.itemId! });
+      ul.append(li);
+    }
+    host.append(ul);
+  }
+
+  private renderSide() {
+    this.renderItemEdit();
+    this.renderBlockEdit();
+    this.renderBom();
+    this.renderProblems();
+  }
+
+  private select(s: Planner["selected"]) {
+    this.selected = s;
+    this.render();
+  }
+
+  private rotateSelected() {
+    if (this.placing) {
+      this.placing.rot = ((this.placing.rot + 1) % 4) as Item["rot"];
+      this.renderGhost();
+      return;
+    }
+    const it = this.selected?.kind === "item" && this.layout.items.find((i) => i.id === this.selected!.id);
+    if (!it) return;
+    this.checkpoint();
+    it.rot = ((it.rot + 1) % 4) as Item["rot"];
+    this.commit();
+  }
+  private deleteSelected() {
+    if (!this.selected) return;
+    this.checkpoint();
+    const id = this.selected.id;
+    if (this.selected.kind === "item") this.layout.items = this.layout.items.filter((i) => i.id !== id);
+    else this.layout.blocks = this.layout.blocks.filter((b) => b.id !== id);
+    this.selected = null;
+    this.commit();
+  }
+
+  // ------------------------------------------------------------ stage
+  private fit() {
+    const r = this.stage.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const pad = 40;
+    const { w, d } = this.layout.desk;
+    const scale = Math.min((r.width - pad * 2) / w, (r.height - pad * 2) / d);
+    this.view = { scale, x: (r.width - w * scale) / 2, y: (r.height - d * scale) / 2 };
+    this.applyView();
+  }
+  private applyView() {
+    const { x, y, scale } = this.view;
+    const t = `translate(${x} ${y}) scale(${scale})`;
+    for (const g of Object.values(this.layers)) g.setAttribute("transform", t);
+    // Keep labels the same size on screen at any zoom.
+    this.svgEl.style.setProperty("--u", String(1 / scale));
+  }
+  private toMm(e: { clientX: number; clientY: number }) {
+    const r = this.svgEl.getBoundingClientRect();
+    return { x: (e.clientX - r.left - this.view.x) / this.view.scale, y: (e.clientY - r.top - this.view.y) / this.view.scale };
+  }
+  private toCell(p: { x: number; y: number }) {
+    const g = gridOf(this.layout);
+    return { c: Math.floor((p.x - g.ox) / PITCH), r: Math.floor((p.y - g.oy) / PITCH) };
+  }
+
+  private bindStage() {
+    const s = this.svgEl;
+    s.addEventListener("contextmenu", (e) => e.preventDefault());
+    s.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const r = s.getBoundingClientRect();
+      const mx = e.clientX - r.left, my = e.clientY - r.top;
+      const k = Math.exp(-e.deltaY * 0.0015);
+      const scale = Math.min(20, Math.max(0.05, this.view.scale * k));
+      const f = scale / this.view.scale;
+      this.view = { scale, x: mx - (mx - this.view.x) * f, y: my - (my - this.view.y) * f };
+      this.applyView();
+    }, { passive: false });
+
+    s.addEventListener("pointerdown", (e) => {
+      const p = this.toMm(e);
+      if (e.button === 1 || e.button === 2) {
+        this.drag = { mode: "pan", x0: e.clientX, y0: e.clientY, sx: this.view.x, sy: this.view.y };
+        s.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (e.button !== 0) return;
+      const target = (e.target as Element).closest<SVGElement>("[data-item],[data-block]");
+      if (this.tool === "place" && this.placing) {
+        const { c, r } = this.toCell(p);
+        this.checkpoint();
+        const it = { ...this.placing, id: uid(), c, r, values: { ...this.placing.values } };
+        this.layout.items.push(it);
+        if (!e.shiftKey) {
+          this.setTool("select");
+          this.selected = { kind: "item", id: it.id };
+        }
+        this.commit();
+        return;
+      }
+      if (this.tool === "select" || (target && this.tool !== "paint" && this.tool !== "erase")) {
+        if (target?.dataset.item) {
+          const it = this.layout.items.find((i) => i.id === target.dataset.item)!;
+          const { c, r } = this.toCell(p);
+          this.selected = { kind: "item", id: it.id };
+          this.drag = { mode: "move", x0: p.x, y0: p.y, id: it.id, dc: c - it.c, dr: r - it.r, snapshot: JSON.stringify(this.layout) };
+        } else if (target?.dataset.block) {
+          const b = this.layout.blocks.find((x) => x.id === target.dataset.block)!;
+          this.selected = { kind: "block", id: b.id };
+          this.drag = { mode: "move", x0: p.x, y0: p.y, id: b.id, sx: b.x, sy: b.y, snapshot: JSON.stringify(this.layout) };
+        } else {
+          this.selected = null;
+          this.drag = { mode: "pan", x0: e.clientX, y0: e.clientY, sx: this.view.x, sy: this.view.y };
+        }
+        s.setPointerCapture(e.pointerId);
+        this.render();
+        return;
+      }
+      if (this.tool === "paint" || this.tool === "erase") {
+        this.checkpoint();
+        this.drag = { mode: this.tool, x0: p.x, y0: p.y };
+        this.paintAt(p, this.tool === "paint");
+        s.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (this.tool === "block") {
+        this.drag = { mode: "block", x0: snap(p.x), y0: snap(p.y) };
+        s.setPointerCapture(e.pointerId);
+      }
+    });
+
+    s.addEventListener("pointermove", (e) => {
+      const p = this.toMm(e);
+      if (this.tool === "place" && this.placing) {
+        const { c, r } = this.toCell(p);
+        if (c !== this.placing.c || r !== this.placing.r) {
+          this.placing.c = c;
+          this.placing.r = r;
+          this.renderGhost();
+        }
+      }
+      const d = this.drag;
+      if (!d) return;
+      if (d.mode === "pan") {
+        this.view.x = d.sx! + (e.clientX - d.x0);
+        this.view.y = d.sy! + (e.clientY - d.y0);
+        this.applyView();
+      } else if (d.mode === "paint" || d.mode === "erase") {
+        this.paintAt(p, d.mode === "paint");
+      } else if (d.mode === "block") {
+        this.renderGhostRect(d.x0, d.y0, snap(p.x), snap(p.y));
+      } else if (d.mode === "move") {
+        const it = this.layout.items.find((i) => i.id === d.id);
+        if (it) {
+          const { c, r } = this.toCell(p);
+          if (it.c !== c - d.dc! || it.r !== r - d.dr!) {
+            it.c = c - d.dc!;
+            it.r = r - d.dr!;
+            this.render();
+          }
+        }
+        const b = this.layout.blocks.find((x) => x.id === d.id);
+        if (b) {
+          b.x = snap(d.sx! + p.x - d.x0);
+          b.y = snap(d.sy! + p.y - d.y0);
+          this.render();
+        }
+      }
+    });
+
+    const end = (e: PointerEvent) => {
+      const d = this.drag;
+      this.drag = null;
+      if (!d) return;
+      if (d.mode === "block") {
+        const p = this.toMm(e);
+        const x1 = snap(p.x), y1 = snap(p.y);
+        this.layers.ghost.replaceChildren();
+        const w = Math.abs(x1 - d.x0), h = Math.abs(y1 - d.y0);
+        if (w >= 10 && h >= 10) {
+          this.checkpoint();
+          const b: Block = { id: uid(), x: Math.min(d.x0, x1), y: Math.min(d.y0, y1), w, h, label: `Blocking ${this.layout.blocks.length + 1}` };
+          this.layout.blocks.push(b);
+          // Plates can't sit on a blocking.
+          const g = gridOf(this.layout);
+          this.layout.cells = this.layout.cells.filter((k) => {
+            const [c, r] = k.split(",").map(Number);
+            return !cellBlocked(this.layout, g, c, r);
+          });
+          this.selected = { kind: "block", id: b.id };
+          this.setTool("select");
+        }
+      } else if (d.mode === "move" && d.snapshot && d.snapshot !== JSON.stringify(this.layout)) {
+        this.undoStack.push(d.snapshot);
+      }
+      this.commit();
+    };
+    s.addEventListener("pointerup", end);
+    s.addEventListener("pointercancel", end);
+    s.addEventListener("pointerleave", () => {
+      if (this.tool === "place") this.layers.ghost.replaceChildren();
+    });
+
+    s.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (this.placing) {
+        const { c, r } = this.toCell(this.toMm(e));
+        this.placing.c = c;
+        this.placing.r = r;
+        this.renderGhost();
+      }
+    });
+    s.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const id = e.dataTransfer?.getData("text/x-part");
+      if (!id || !this.placing) return;
+      const { c, r } = this.toCell(this.toMm(e));
+      this.checkpoint();
+      const it = { ...this.placing, id: uid(), c, r };
+      this.layout.items.push(it);
+      this.setTool("select");
+      this.selected = { kind: "item", id: it.id };
+      this.commit();
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (!this.host.offsetParent) return; // planner hidden
+      if ((e.target as HTMLElement).closest("input,textarea,select")) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        this.undo();
+      } else if (e.key === "r" || e.key === "R") this.rotateSelected();
+      else if (e.key === "Delete" || e.key === "Backspace") this.deleteSelected();
+      else if (e.key === "Escape") {
+        this.setTool("select");
+        this.select(null);
+      }
+    });
+  }
+
+  private paintAt(p: { x: number; y: number }, on: boolean) {
+    const g = gridOf(this.layout);
+    const { c, r } = this.toCell(p);
+    if (c < 0 || r < 0 || c >= g.cols || r >= g.rows) return;
+    const k = cellKey(c, r);
+    const has = this.layout.cells.includes(k);
+    if (on && !has && !cellBlocked(this.layout, g, c, r)) this.layout.cells.push(k);
+    else if (!on && has) this.layout.cells = this.layout.cells.filter((x) => x !== k);
+    else return;
+    this.renderCells();
+  }
+
+  // ------------------------------------------------------------ drawing
+  render() {
+    this.renderDesk();
+    this.renderCells();
+    this.renderBlocks();
+    this.renderItems();
+    this.renderSide();
+    this.setTool(this.tool);
+  }
+
+  private renderDesk() {
+    const { w, d } = this.layout.desk;
+    const g = gridOf(this.layout);
+    const L = this.layers.desk;
+    L.replaceChildren(svg("rect", { x: 0, y: 0, width: w, height: d, rx: 6, class: "desk" }));
+    const path: string[] = [];
+    for (let c = 0; c <= g.cols; c++) path.push(`M${g.ox + c * PITCH} ${g.oy}v${g.rows * PITCH}`);
+    for (let r = 0; r <= g.rows; r++) path.push(`M${g.ox} ${g.oy + r * PITCH}h${g.cols * PITCH}`);
+    L.append(svg("path", { d: path.join(""), class: "gridline" }));
+    const label = svg("text", { x: w / 2, y: 0, dy: "-0.6em", class: "dim" });
+    label.textContent = `${w} × ${d} mm · ${g.cols} × ${g.rows} cells`;
+    L.append(label);
+  }
+
+  private renderCells() {
+    const g = gridOf(this.layout);
+    const L = this.layers.cells;
+    L.replaceChildren();
+    const painted = new Set(this.layout.cells);
+    for (const k of painted) {
+      const [c, r] = k.split(",").map(Number);
+      if (c >= g.cols || r >= g.rows) continue;
+      L.append(svg("rect", { x: g.ox + c * PITCH + 1, y: g.oy + r * PITCH + 1, width: PITCH - 2, height: PITCH - 2, rx: 4, class: "cell" }));
+    }
+    for (const t of tilesOf(this.layout)) {
+      L.append(svg("rect", { x: g.ox + t.c0 * PITCH, y: g.oy + t.r0 * PITCH, width: t.cols * PITCH, height: t.rows * PITCH, class: "tile" }));
+      const tx = svg("text", { x: g.ox + t.c0 * PITCH + 3, y: g.oy + t.r0 * PITCH + 3, dy: "1em", class: "tile-label" });
+      tx.textContent = t.id;
+      L.append(tx);
+    }
+    this.renderBom();
+    this.renderProblems();
+  }
+
+  private renderBlocks() {
+    const L = this.layers.blocks;
+    L.replaceChildren();
+    for (const b of this.layout.blocks) {
+      const g = svg("g", { "data-block": b.id, class: `block${this.selected?.id === b.id ? " sel" : ""}` });
+      g.dataset.block = b.id;
+      g.append(svg("rect", { x: b.x, y: b.y, width: b.w, height: b.h }));
+      const t = svg("text", { x: b.x + b.w / 2, y: b.y + b.h / 2 });
+      t.textContent = b.label;
+      g.append(t);
+      L.append(g);
+    }
+  }
+
+  private itemShape(it: Item, cls: string) {
+    const g = gridOf(this.layout);
+    const grp = svg("g", { class: cls });
+    grp.style.setProperty("--c", this.color[it.part] ?? "#5b4bc4");
+    const cells = itemCells(it);
+    const set = new Set(cells.map(([c, r]) => cellKey(c, r)));
+    for (const [c, r] of cells) {
+      const x = g.ox + c * PITCH, y = g.oy + r * PITCH;
+      // Extend into neighbouring cells of the same part so it reads as one piece.
+      const l = set.has(cellKey(c - 1, r)) ? 0 : 3, rr = set.has(cellKey(c + 1, r)) ? 0 : 3;
+      const t = set.has(cellKey(c, r - 1)) ? 0 : 3, b = set.has(cellKey(c, r + 1)) ? 0 : 3;
+      grp.append(svg("rect", { x: x + l, y: y + t, width: PITCH - l - rr, height: PITCH - t - b, class: "body" }));
+    }
+    // Start cell marker + direction arrow.
+    const [c0, r0] = [it.c, it.r];
+    const cx = g.ox + c0 * PITCH + PITCH / 2, cy = g.oy + r0 * PITCH + PITCH / 2;
+    const ang = it.rot * 90;
+    const arrow = svg("path", { d: "M-6 6 L0 -8 L6 6 Z", class: "arrow", transform: `translate(${cx} ${cy}) rotate(${ang})` });
+    grp.append(arrow);
+    return grp;
+  }
+
+  private renderItems() {
+    const L = this.layers.items;
+    L.replaceChildren();
+    const { bad } = checkLayout(this.layout, this.labels);
+    for (const it of this.layout.items) {
+      const g = this.itemShape(it, `item${bad.has(it.id) ? " bad" : ""}${this.selected?.id === it.id ? " sel" : ""}`);
+      g.dataset.item = it.id;
+      const title = svg("title");
+      title.textContent = this.labels[it.part] ?? it.part;
+      g.append(title);
+      L.append(g);
+    }
+  }
+
+  private renderGhost() {
+    this.layers.ghost.replaceChildren();
+    if (this.placing) this.layers.ghost.append(this.itemShape(this.placing, "item ghost"));
+  }
+  private renderGhostRect(x0: number, y0: number, x1: number, y1: number) {
+    this.layers.ghost.replaceChildren(svg("rect", { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0), class: "block-ghost" }));
+  }
+
+  // ------------------------------------------------------------ export
+  private flash(text: string, kind: "ok" | "busy" | "error" = "ok") {
+    this.statusEl.hidden = false;
+    this.statusEl.textContent = text;
+    this.statusEl.className = `status planner-status ${kind}`;
+    if (kind !== "busy") {
+      clearTimeout((this.statusEl as unknown as { t?: number }).t);
+      (this.statusEl as unknown as { t?: number }).t = window.setTimeout(() => (this.statusEl.hidden = true), 5000);
+    }
+  }
+
+  private async exportZip(btn: HTMLButtonElement) {
+    const { lines } = bomOf(this.layout, this.files, this.labels, this.params);
+    if (!lines.length) return this.flash("Nothing to export yet.", "error");
+    const { problems } = checkLayout(this.layout, this.labels);
+    btn.disabled = true;
+    const files: Record<string, Uint8Array> = {};
+    const bom: string[] = ["Underware desk plan, Gridfinity 42 mm", ""];
+    try {
+      for (const [i, line] of lines.entries()) {
+        this.flash(`Rendering ${i + 1} of ${lines.length}: ${line.label}…`, "busy");
+        const res = await this.deps.engine.render(line.file, "binstl", line.defines);
+        const name = `${line.kind === "plate" ? "baseplates" : "channels"}/${line.filename.replace(/[^A-Za-z0-9_.-]+/g, "_")}_x${line.qty}.stl`;
+        files[name] = new Uint8Array(res.data);
+        bom.push(`${line.qty} x ${line.label}  ->  ${name}`);
+      }
+      const { screws } = bomOf(this.layout, this.files, this.labels, this.params);
+      bom.push("", `${screws} screws (countersunk, about 4 mm) to fix the baseplates under the desk.`);
+      if (problems.length) bom.push("", "Warnings:", ...problems.map((p) => `- ${p.text}`));
+      files["parts-list.txt"] = strToU8(bom.join("\n") + "\n");
+      files["desk-plan.json"] = strToU8(JSON.stringify(this.layout, null, 2));
+      download(zipSync(files, { level: 6 }), "underware-desk.zip", "application/zip");
+      this.flash(`Exported ${lines.length} STL files.`);
+    } catch (e) {
+      this.flash(`Export failed: ${(e as Error).message}`, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+}
+
+const snap = (v: number) => Math.round(v / 5) * 5;
+
+function download(data: Uint8Array, name: string, mime: string) {
+  const url = URL.createObjectURL(new Blob([data as BlobPart], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function b64urlEncode(u8: Uint8Array) {
+  let s = "";
+  for (const b of u8) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function b64urlDecode(s: string) {
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}

@@ -31,15 +31,16 @@ Credit to
 
 
 include <BOSL2/std.scad>
+include <underware/gridfinity_underware.scad>
 include <BOSL2/rounding.scad>
 include <BOSL2/threading.scad>
 
 
 
 /*[Label Size]*/
-//Width (X axis) of channel in units. Default unit is 28mm
+//Width (X axis) of channel in units. Default unit is 42mm (Gridfinity)
 Label_Width_in_Units = 1;  // Ensure this is an integer
-//Length (Y axis) of channel in units. Default unit is 28mm
+//Length (Y axis) of channel in units. Default unit is 42mm (Gridfinity)
 Label_Length_Units = 5; 
 
 
@@ -97,7 +98,7 @@ Shift_Cutouts_Forward_or_Back = 0;
 //Height (Z axis) including connector (in mm)
 Channel_Total_Height = 22; //[10:6:72]
 //Units of measurement (in mm) for hole and length spacing. Multiboard is 25mm. Untested
-Grid_Size = 28;
+Grid_Size = 42;
 channelWidthSeparation = 0.8; //distance between the two channels in the openGrid profile
 channelWidth = (Grid_Size-channelWidthSeparation*2) + (Label_Width_in_Units-1) * Grid_Size;
 lengthMM = Label_Length_Units * Grid_Size;
@@ -121,6 +122,9 @@ Debug_Show_Grid = false;
 //View the parts as they attach. Note that you must disable this before exporting for printing. 
 Show_Attached = false;
 
+// Gridfinity: the openGrid grips are replaced by Gridfinity feet (see lib/gridfinity_underware.scad).
+gf_underware(rim_z = Channel_Total_Height - baseHeight, offset = [((Label_Width_in_Units) % 2 == 1 ? 0 : Grid_Size / 2), ((Label_Length_Units) % 2 == 1 ? 0 : Grid_Size / 2)], max_cells = ceil((Label_Length_Units) / 2) + 2) {
+
 
 //module mw_plate_1 {
 //union() {
@@ -137,6 +141,8 @@ if(Add_Label && !Text_Emboss) tag("keep") recolor(Text_Color)
     up(Text_Depth/2-Nudge) right(Text_x_coordinate) text3d(Text, size = Text_size, h=Text_Depth > 0.05 ? Text_Depth : 0.05, font = surname_font, atype="ycenter", anchor=CENTER, spin=-90, orient=BOT);
 
 }
+
+} // gf_underware
 
 /*
 

@@ -31,21 +31,22 @@ Credit to
 
 
 include <BOSL2/std.scad>
+include <underware/gridfinity_underware.scad>
 include <BOSL2/rounding.scad>
 include <BOSL2/threading.scad>
 
 
 
 /*[Channel Size]*/
-//Width (X axis) of channel in units. Default unit is 28mm
+//Width (X axis) of channel in units. Default unit is 42mm (Gridfinity)
 Channel_Width_in_Units_1 = 1;  // Ensure this is an integer
-//Second Width (X axis) of channel in units. Default unit is 28mm
+//Second Width (X axis) of channel in units. Default unit is 42mm (Gridfinity)
 Channel_Width_in_Units_2 = 1;  // Ensure this is an integer
 //Height (Z axis) including connector (in mm)
 Channel_Internal_Height = 18; //[10:6:72]
 //Length (Y axis) of channel in units. Default unit is 25mm
 Channel_Length_Units = 3; 
-//Units of changing width. Default unit is 28mm
+//Units of changing width. Default unit is 42mm (Gridfinity)
 Rise_Distance_Units = 1; // Ensure this is an integer
 
 
@@ -97,7 +98,7 @@ Grip_Flare = 0; // [0:0.1:15]
 
 /*[Hidden]*/
 //Units of measurement (in mm) for hole and length spacing. Multiboard is 25mm. Untested
-Grid_Size = 28;
+Grid_Size = 42;
 channelWidthSeparation = 0.8; //distance between the two channels in the openGrid profile
 channelWidth1 = (Grid_Size-channelWidthSeparation*2) + (Channel_Width_in_Units_1-1) * Grid_Size;
 channelWidth2 = (Grid_Size-channelWidthSeparation*2) + (Channel_Width_in_Units_2-1) * Grid_Size;
@@ -123,6 +124,9 @@ Suppress_List = str_split(upcase(Suppress_Connectors), ",");
 Debug_Show_Grid = false;
 //View the parts as they attach. Note that you must disable this before exporting for printing. 
 Show_Attached = false;
+
+// Gridfinity: the openGrid grips are replaced by Gridfinity feet (see lib/gridfinity_underware.scad).
+gf_underware(rim_z = Channel_Internal_Height - baseHeight, offset = [0, ((Channel_Length_Units) % 2 == 1 ? 0 : Grid_Size / 2)], max_cells = ceil((Channel_Length_Units + Rise_Distance_Units) / 2) + 2) {
 
 
 //module mw_plate_1 {
@@ -162,6 +166,8 @@ if(Add_Label && !Text_Emboss) tag("keep") recolor(Text_Color)
     up(Text_Depth/2-Nudge) right(Text_x_coordinate) text3d(Text, size = Text_size, h=Text_Depth > 0.05 ? Text_Depth : 0.05, font = surname_font, atype="ycenter", anchor=CENTER, spin=-90, orient=BOT);
 
 }
+
+} // gf_underware
 
 /*
 

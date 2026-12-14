@@ -31,17 +31,18 @@ Credit to
 
 
 include <BOSL2/std.scad>
+include <underware/gridfinity_underware.scad>
 include <BOSL2/rounding.scad>
 include <BOSL2/threading.scad>
 
 
 
 /*[Channel Size]*/
-//Width of channel in units. Default unit is 28mm
+//Width of channel in units. Default unit is 42mm (Gridfinity)
 Channel_Width_in_Units_Bottom = 1;  // Ensure this is an integer
-//Width of channel in units. Default unit is 28mm
+//Width of channel in units. Default unit is 42mm (Gridfinity)
 Channel_Width_in_Units_Left = 1;  // Ensure this is an integer
-//Width of channel in units. Default unit is 28mm
+//Width of channel in units. Default unit is 42mm (Gridfinity)
 Channel_Width_in_Units_Right = 1;  // Ensure this is an integer
 //Height (Z axis) including connector (in mm)
 Channel_Total_Height = 22; //[10:6:72]
@@ -99,7 +100,7 @@ Grip_Flare = 0; // [0:0.1:15]
 
 /*[Hidden]*/
 //Units of measurement (in mm) for hole and length spacing. Multiboard is 25mm. Untested
-Grid_Size = 28;
+Grid_Size = 42;
 channelWidthSeparation = 0.8; //distance between the two channels in the openGrid profile
 channelWidth = (Grid_Size-channelWidthSeparation*2) + (Channel_Width_in_Units_Bottom-1) * Grid_Size;
 channelWidthL = (Grid_Size-channelWidthSeparation*2) + (Channel_Width_in_Units_Left-1) * Grid_Size;
@@ -129,6 +130,9 @@ Suppress_List = str_split(upcase(Suppress_Connectors), ",");
 Debug_Show_Grid = false;
 //View the parts as they attach. Note that you must disable this before exporting for printing. 
 Show_Attached = false;
+
+// Gridfinity: the openGrid grips are replaced by Gridfinity feet (see lib/gridfinity_underware.scad).
+gf_underware(rim_z = Channel_Total_Height - baseHeight, offset = [0, 0], max_cells = ceil((max(T_Channel_Length_in_Units_Y_Axis, T_Channel_Length_in_Units_X_Axis_Left, T_Channel_Length_in_Units_X_Axis_Right)) / 2) + 2) {
 
 
 //module mw_plate_1 {
@@ -282,6 +286,8 @@ fwd((curveWidthL>curveWidthR)?
 
 
 }
+
+} // gf_underware
 
 /*
 
