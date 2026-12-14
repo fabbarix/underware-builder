@@ -30,7 +30,7 @@ if (!isMainThread) {
     const size = 16 << 20;
     exports[restore](exports[memalign](16, size) + size);
   }
-  const libs = { ...prefixed(unzipSync(readFileSync(path.join(PUB, "libs", "BOSL2.zip"))), "/libraries/BOSL2/"), ...prefixed(unzipSync(readFileSync(path.join(PUB, "fonts.zip"))), "/") };
+  const libs = { ...prefixed(unzipSync(readFileSync(path.join(PUB, "libs", "BOSL2.zip"))), "/libraries/BOSL2/"), ...prefixed(unzipSync(readFileSync(path.join(PUB, "fonts.zip"))), "/"), ...prefixed(unzipSync(readFileSync(path.join(PUB, "libs", "underware.zip"))), "/libraries/underware/") };
   for (const [p, d] of Object.entries(libs)) { inst.FS.mkdirTree(p.slice(0, p.lastIndexOf("/"))); inst.FS.writeFile(p, d); }
   inst.FS.writeFile("/input.scad", readFileSync(path.join(PUB, "models", file)));
   const t = Date.now();

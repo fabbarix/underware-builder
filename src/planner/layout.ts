@@ -1,0 +1,278 @@
+// Desk layout model: desk size, blockings, painted Gridfinity cells and placed parts.
+// Plan coordinates are millimetres from the desk's top-left corner as drawn
+// (the underside of the desk seen from below), x to the right, y down.
+import { scadLiteral, type Value } from "../params";
+
+export const PITCH = 42;
+
+export interface Block { id: string; x: number; y: number; w: number; h: number; label: string }
+export interface Item { id: string; part: string; c: number; r: number; rot: 0 | 1 | 2 | 3; values: Record<string, Value> }
+export interface Layout {
+  version: 1;
+  desk: { w: number; d: number };
+  bed: { w: number; d: number };
+  blocks: Block[];
+  /** Painted cells as "col,row". */
+  cells: string[];
+  items: Item[];
+}
+
+export const newLayout = (): Layout => ({
+  version: 1,
+  desk: { w: 1400, d: 700 },
+  bed: { w: 256, d: 256 },
+  blocks: [],
+  cells: [],
+  items: [],
+});
+
+export const uid = () => Math.random().toString(36).slice(2, 9);
+export const cellKey = (c: number, r: number) => `${c},${r}`;
+
+export interface Grid { cols: number; rows: number; ox: number; oy: number }
+/** Whole cells that fit the desk, centred on it. */
+export function gridOf(l: Layout): Grid {
+  const cols = Math.max(0, Math.floor(l.desk.w / PITCH));
+  const rows = Math.max(0, Math.floor(l.desk.d / PITCH));
+  return { cols, rows, ox: (l.desk.w - cols * PITCH) / 2, oy: (l.desk.d - rows * PITCH) / 2 };
+}
+
+export function cellBlocked(l: Layout, g: Grid, c: number, r: number) {
+  const x = g.ox + c * PITCH, y = g.oy + r * PITCH;
+  return l.blocks.some((b) => x < b.x + b.w && x + PITCH > b.x && y < b.y + b.h && y + PITCH > b.y);
+}
+
+// ------------------------------------------------------------------ parts
+// Each part kind maps its size parameters to the cells it covers, in the part's
+// own frame (x right, y "forward" = up on the plan), origin at the start cell.
+
+type Num = (name: string, dflt?: number) => number;
+interface Kind { params: [string, string, number][]; cells: (n: Num) => [number, number][] }
+
+const range = (a: number, b: number) => (b < a ? [] : Array.from({ length: b - a + 1 }, (_, i) => a + i));
+const rect = (x0: number, x1: number, y0: number, y1: number) =>
+  range(Math.min(x0, x1), Math.max(x0, x1)).flatMap((x) => range(Math.min(y0, y1), Math.max(y0, y1)).map((y) => [x, y] as [number, number]));
+
+const straight = (len: string, width = "Channel_Width_in_Units"): Kind => ({
+  params: [[len, "Length (cells)", 3], [width, "Width (cells)", 1]],
+  cells: (n) => rect(0, Math.max(1, n(width, 1)) - 1, 0, Math.max(1, n(len, 1)) - 1),
+});
+const corner: Kind = {
+  params: [["L_Channel_Length_in_Units_Y_Axis", "Arm forward (cells)", 1], ["L_Channel_Length_in_Units_X_Axis", "Arm sideways (cells)", 1]],
+  cells: (n) => {
+    const s = n("Mirror_Channel", 0) ? -1 : 1;
+    return [[0, 0], ...range(1, n("L_Channel_Length_in_Units_Y_Axis", 1)).map((y) => [0, y] as [number, number]),
+      ...range(1, n("L_Channel_Length_in_Units_X_Axis", 1)).map((x) => [s * x, 0] as [number, number])];
+  },
+};
+const jog = (pre: string): Kind => ({
+  params: [[`${pre}_Length_in_Units_Y_Axis_Bottom`, "Start length (cells)", 1], ["Units_Up", "Jog length (cells)", 2],
+    ["Units_Over", "Jog sideways (cells)", 2], [`${pre}_Length_in_Units_Y_Axis_Top`, "End length (cells)", 1]],
+  cells: (n) => {
+    const b = n(`${pre}_Length_in_Units_Y_Axis_Bottom`, 1), t = n(`${pre}_Length_in_Units_Y_Axis_Top`, 1);
+    const up = n("Units_Up", 2), over = Math.round(n("Units_Over", 2));
+    return [...rect(0, 0, 0, b - 1), ...rect(0, over, b, b + up - 1), ...rect(over, over, b + up, b + up + t - 1)];
+  },
+});
+
+export const KINDS: Record<string, Kind> = {
+  I_channel: straight("Channel_Length_Units"),
+  I_channel_hok: straight("Channel_Length_Units"),
+  I_channel_leaf: straight("Channel_Length_Units"),
+  I_channel_tex: straight("Channel_Length_Units"),
+  I_channel_wood: straight("Channel_Length_Units"),
+  I_bridge_channel: straight("Channel_Length_Units"),
+  I_height_change_channel: straight("Channel_Length_Units"),
+  I_width_change_channel: {
+    params: [["Channel_Length_Units", "Length (cells)", 3], ["Rise_Distance_Units", "Shift sideways (cells)", 1]],
+    cells: (n) => rect(0, n("Rise_Distance_Units", 1), 0, Math.max(1, n("Channel_Length_Units", 3)) - 1),
+  },
+  text_label: straight("Label_Length_Units", "Label_Width_in_Units"),
+  L_channel: corner,
+  mitre_channel: corner,
+  cable_winder: corner,
+  T_channel: {
+    params: [["T_Channel_Length_in_Units_Y_Axis", "Stem (cells)", 1], ["T_Channel_Length_in_Units_X_Axis_Left", "Left arm (cells)", 1],
+      ["T_Channel_Length_in_Units_X_Axis_Right", "Right arm (cells)", 1]],
+    cells: (n) => [[0, 0], ...range(1, n("T_Channel_Length_in_Units_Y_Axis", 1)).map((y) => [0, -y] as [number, number]),
+      ...range(1, n("T_Channel_Length_in_Units_X_Axis_Left", 1)).map((x) => [-x, 0] as [number, number]),
+      ...range(1, n("T_Channel_Length_in_Units_X_Axis_Right", 1)).map((x) => [x, 0] as [number, number])],
+  },
+  X_channel: {
+    params: [["X_Channel_Length_in_Units_Y_Axis_Top", "Up arm (cells)", 1], ["X_Channel_Length_in_Units_Y_Axis_Bottom", "Down arm (cells)", 1],
+      ["X_Channel_Length_in_Units_X_Axis_Left", "Left arm (cells)", 1], ["X_Channel_Length_in_Units_X_Axis_Right", "Right arm (cells)", 1]],
+    cells: (n) => [[0, 0], ...range(1, n("X_Channel_Length_in_Units_Y_Axis_Top", 1)).map((y) => [0, y] as [number, number]),
+      ...range(1, n("X_Channel_Length_in_Units_Y_Axis_Bottom", 1)).map((y) => [0, -y] as [number, number]),
+      ...range(1, n("X_Channel_Length_in_Units_X_Axis_Left", 1)).map((x) => [-x, 0] as [number, number]),
+      ...range(1, n("X_Channel_Length_in_Units_X_Axis_Right", 1)).map((x) => [x, 0] as [number, number])],
+  },
+  S_channel: jog("S_Channel"),
+  diagonal_channel: jog("Diagonal_Channel"),
+  bridge_channel: jog("Bridge_Channel"),
+};
+
+export const placeable = (partId: string) => partId in KINDS;
+
+/** Plan cells covered by an item. */
+export function itemCells(it: Item): [number, number][] {
+  const kind = KINDS[it.part];
+  if (!kind) return [[it.c, it.r]];
+  const n: Num = (name, d = 1) => {
+    const v = it.values[name];
+    return typeof v === "number" ? v : typeof v === "boolean" ? (v ? 1 : 0) : d;
+  };
+  return kind.cells(n).map(([x, y]) => {
+    // part frame (y up) -> plan (y down), then rotate clockwise rot * 90 degrees
+    let px = x, py = -y;
+    for (let i = 0; i < it.rot; i++) [px, py] = [-py, px];
+    return [it.c + px, it.r + py];
+  });
+}
+
+export function defaultValues(partId: string): Record<string, Value> {
+  const v: Record<string, Value> = {};
+  for (const [name, , d] of KINDS[partId]?.params ?? []) v[name] = d;
+  return v;
+}
+
+export interface Problem { itemId?: string; text: string }
+export interface Check { bad: Set<string>; problems: Problem[] }
+
+export function checkLayout(l: Layout, labels: Record<string, string>): Check {
+  const g = gridOf(l);
+  const painted = new Set(l.cells);
+  const owner = new Map<string, string>();
+  const bad = new Set<string>();
+  const problems: Problem[] = [];
+  for (const it of l.items) {
+    const name = labels[it.part] ?? it.part;
+    let off = false, blocked = false, overlap = false;
+    for (const [c, r] of itemCells(it)) {
+      const k = cellKey(c, r);
+      if (c < 0 || r < 0 || c >= g.cols || r >= g.rows || !painted.has(k)) off = true;
+      if (c >= 0 && r >= 0 && c < g.cols && r < g.rows && cellBlocked(l, g, c, r)) blocked = true;
+      const o = owner.get(k);
+      if (o && o !== it.id) overlap = true;
+      else owner.set(k, it.id);
+    }
+    if (off || blocked || overlap) bad.add(it.id);
+    if (off) problems.push({ itemId: it.id, text: `${name} hangs off the baseplate` });
+    if (blocked) problems.push({ itemId: it.id, text: `${name} hits a blocking` });
+    if (overlap) problems.push({ itemId: it.id, text: `${name} overlaps another part` });
+  }
+  return { bad, problems };
+}
+
+// ------------------------------------------------------------------ baseplate tiles
+
+/** mask: one string per column (left to right), one char per row from the plate's Y = 0 (bottom on the plan); "" when full. */
+export interface Tile { id: string; c0: number; r0: number; cols: number; rows: number; mask: string[]; count: number }
+
+/** Splits the painted cells into tiles that fit the print bed, sized evenly across the painted area. */
+export function tilesOf(l: Layout): Tile[] {
+  const g = gridOf(l);
+  // Gridfinity Extended's custom grid holds at most 7 x 7 cells.
+  const maxC = Math.min(7, Math.max(1, Math.floor(l.bed.w / PITCH)));
+  const maxR = Math.min(7, Math.max(1, Math.floor(l.bed.d / PITCH)));
+  const painted = new Set(l.cells.filter((k) => {
+    const [c, r] = k.split(",").map(Number);
+    return c < g.cols && r < g.rows;
+  }));
+  if (!painted.size) return [];
+  const cs = [...painted].map((k) => Number(k.split(",")[0])), rs = [...painted].map((k) => Number(k.split(",")[1]));
+  const c0 = Math.min(...cs), c1 = Math.max(...cs), r0 = Math.min(...rs), r1 = Math.max(...rs);
+  const even = (span: number, max: number) => {
+    const n = Math.ceil(span / max);
+    const base = Math.floor(span / n), extra = span % n;
+    return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0));
+  };
+  const colSizes = even(c1 - c0 + 1, maxC), rowSizes = even(r1 - r0 + 1, maxR);
+  const tiles: Tile[] = [];
+  let ty = r0;
+  for (const th of rowSizes) {
+    let tx = c0;
+    for (const tw of colSizes) {
+      tiles.push(...tileIn(painted, tx, ty, tw, th, tiles.length));
+      tx += tw;
+    }
+    ty += th;
+  }
+  return tiles;
+}
+
+function tileIn(painted: Set<string>, tc0: number, tr0: number, tw: number, th: number, n: number): Tile[] {
+  let minC = Infinity, maxC = -1, minR = Infinity, maxR = -1;
+  for (let r = tr0; r < tr0 + th; r++)
+    for (let c = tc0; c < tc0 + tw; c++)
+      if (painted.has(cellKey(c, r))) {
+        minC = Math.min(minC, c); maxC = Math.max(maxC, c); minR = Math.min(minR, r); maxR = Math.max(maxR, r);
+      }
+  if (maxC < 0) return [];
+  const cols = maxC - minC + 1, rows = maxR - minR + 1;
+  const columns: string[] = [];
+  let count = 0;
+  for (let c = minC; c <= maxC; c++) {
+    let s = "";
+    for (let r = maxR; r >= minR; r--) {
+      const on = painted.has(cellKey(c, r));
+      s += on ? "1" : "0";
+      if (on) count++;
+    }
+    columns.push(s);
+  }
+  return [{ id: `T${n + 1}`, c0: minC, r0: minR, cols, rows, mask: count === cols * rows ? [] : columns, count }];
+}
+
+/** Settings for Gridfinity Extended's baseplate: screw holes for the desk and clips between tiles. */
+export function tileDefines(t: Tile) {
+  const d = [`Width=[${t.cols},0]`, `Depth=[${t.rows},0]`, "Center_Screw_Enabled=true", "Connector_Clip_Enabled=true"];
+  if (t.mask.length) {
+    d.push("Custom_Grid_Enabled=true");
+    for (let i = 0; i < 7; i++) {
+      const col = t.mask[i] ?? "";
+      d.push(`xpos${i + 1}=[${Array.from({ length: 7 }, (_, j) => (col[j] === "1" ? 1 : 0)).join(",")}]`);
+    }
+  }
+  return d;
+}
+
+// ------------------------------------------------------------------ bill of materials
+
+export interface BomLine { key: string; kind: "plate" | "part"; label: string; file: string; defines: string[]; qty: number; filename: string }
+
+export function itemDefines(it: Item) {
+  return Object.entries(it.values).map(([k, v]) => `${k}=${scadLiteral(v)}`).sort();
+}
+
+export function bomOf(l: Layout, files: Record<string, string>, labels: Record<string, string>): { lines: BomLine[]; screws: number } {
+  const map = new Map<string, BomLine>();
+  const add = (line: Omit<BomLine, "qty">) => {
+    const e = map.get(line.key);
+    if (e) e.qty++;
+    else map.set(line.key, { ...line, qty: 1 });
+  };
+  let screws = 0;
+  for (const t of tilesOf(l)) {
+    const defines = tileDefines(t);
+    const shape = t.mask.length ? ` (${t.count} cells)` : "";
+    add({ key: `plate|${defines.join("|")}`, kind: "plate", label: `Baseplate ${t.cols} × ${t.rows}${shape}`, file: "gridfinity_baseplate.scad", defines,
+      filename: `baseplate_${t.cols}x${t.rows}${t.mask.length ? `_${t.mask.join("-")}` : ""}` });
+    screws += t.count;
+  }
+  for (const it of l.items) {
+    const defines = itemDefines(it);
+    const size = Object.values(it.values).filter((v) => typeof v === "number").join("-");
+    add({ key: `part|${it.part}|${defines.join("|")}`, kind: "part", label: `${labels[it.part] ?? it.part}${size ? ` · ${size.replace(/-/g, " × ")}` : ""}`,
+      file: files[it.part] ?? "", defines, filename: `${it.part}_${size || "default"}` });
+  }
+  return { lines: [...map.values()], screws };
+}
+
+// ------------------------------------------------------------------ persistence
+
+export function parseLayout(json: unknown): Layout {
+  const o = json as Partial<Layout>;
+  if (!o || o.version !== 1 || !o.desk || !Array.isArray(o.cells)) throw new Error("Not a desk layout file");
+  const base = newLayout();
+  return { ...base, ...o, bed: o.bed ?? base.bed, blocks: o.blocks ?? [], items: o.items ?? [] } as Layout;
+}

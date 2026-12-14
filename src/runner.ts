@@ -76,7 +76,8 @@ function loadLibs() {
   return (libsP ??= Promise.all([
     fetchZip("libs/BOSL2.zip", "/libraries/BOSL2/"),
     fetchZip("fonts.zip", "/"),
-  ]).then(([a, b]) => ({ ...a, ...b })));
+    fetchZip("libs/underware.zip", "/libraries/underware/"),
+  ]).then(([a, b, c]) => ({ ...a, ...b, ...c })));
 }
 function loadSource(file: string) {
   let p = sourceCache.get(file);

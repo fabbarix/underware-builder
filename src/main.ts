@@ -1,6 +1,7 @@
 import { CancelledError, Engine } from "./engine";
 import { buildForm, definesFor, type Value } from "./params";
 import { PartPicker } from "./partPicker";
+import { Planner } from "./planner/planner";
 import type { CatalogPart, ExportFormat, ScadParameter } from "./protocol";
 import { Viewer } from "./viewer";
 
@@ -221,11 +222,52 @@ $("share").onclick = async () => {
   }
 };
 
+// ---------------------------------------------------------------- modes
+type Mode = "plan" | "part";
+let mode: Mode | null = null;
+let planner: Planner | null = null;
+let editorStarted = false;
+
+function setMode(next: Mode) {
+  mode = next;
+  $("planner").hidden = next !== "plan";
+  $("editor").hidden = next !== "part";
+  document.body.dataset.mode = next;
+  $("tab-plan").setAttribute("aria-selected", String(next === "plan"));
+  $("tab-part").setAttribute("aria-selected", String(next === "part"));
+  if (next === "plan") {
+    planner ??= new Planner($("planner"), {
+      engine,
+      parts,
+      thumb: (p) => `${BASE}thumbs/${p.id}.webp`,
+      openInEditor: (id, vals) => {
+        editorStarted = true;
+        setMode("part");
+        void selectPart(id, vals);
+      },
+    });
+    if (part) history.replaceState(null, "", location.pathname + location.search);
+  } else {
+    if (!editorStarted) {
+      editorStarted = true;
+      const h = readHash();
+      if (!part) void selectPart(h.part ?? "I_channel", h.values);
+    } else writeHash();
+  }
+}
+$("tab-plan").onclick = () => setMode("plan");
+$("tab-part").onclick = () => setMode("part");
+
 // Follow links that change the part or settings in the hash (e.g. a pasted share link).
 let lastWrittenHash = "";
 window.addEventListener("hashchange", () => {
-  if (location.hash === lastWrittenHash) return;
+  if (location.hash === lastWrittenHash || location.hash.startsWith("#plan=")) return;
   const h = readHash();
+  if (!h.part) return;
+  if (mode !== "part") {
+    editorStarted = true;
+    setMode("part");
+  }
   void selectPart(h.part ?? part?.id ?? "I_channel", h.values);
 });
 
@@ -237,7 +279,8 @@ window.addEventListener("hashchange", () => {
   try {
     await loadCatalog();
     const h = readHash();
-    await selectPart(h.part ?? "I_channel", h.values);
+    if (h.part) setMode("part");
+    else setMode("plan");
   } catch (e) {
     setStatus((e as Error).message, "error");
   }
