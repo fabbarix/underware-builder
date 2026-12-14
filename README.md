@@ -51,13 +51,21 @@ OPENSCAD_WASM_URL=https://... npm run setup -- --force
 
 `npm run test:render` renders every part in Node with the installed engine and
 reports time, size and any OpenSCAD errors. Pass part ids to test a subset,
-`--format=3mf` to test 3MF, `--timeout=<s>` per part.
+`--format=3mf` to test 3MF, `--timeout=<s>` per part, `--out=<dir>` to keep
+the rendered files.
 
 ## Adding or updating parts
 
 Drop `.scad` files into `models/` and run `npm run setup`. Add a friendly name
 in `LABELS` in `scripts/setup.mjs`. Files over 60 KB are flagged as slow and
 don't auto-render.
+
+The part picker shows a preview of each part from `public/thumbs/<id>.webp`.
+These are committed; regenerate them after adding or changing a part with
+`npm run thumbnails` (optionally followed by `-- <part-id> ... --force`). It
+renders each part at its default settings in Node, then draws it with three.js
+in headless Chromium, so it needs Playwright's Chromium installed. A part with
+no image still appears in the picker, just without a preview.
 
 ## Deployment
 

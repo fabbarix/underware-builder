@@ -9,7 +9,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "typecheck": "tsc",
-    "test:render": "node scripts/smoke-test.mjs"
+    "test:render": "node scripts/smoke-test.mjs",
+    "thumbnails": "node scripts/thumbnails.mjs"
   },
   "license": "MIT",
   "dependencies": {

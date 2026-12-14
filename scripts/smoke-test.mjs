@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Renders every part in public/models with the engine in public/openscad,
 // in Node, to check the engine + BOSL2 + models work together.
-// Usage: node scripts/smoke-test.mjs [part-id ...] [--format=binstl|3mf] [--timeout=300]
-import { readFileSync } from "node:fs";
+// Usage: node scripts/smoke-test.mjs [part-id ...] [--format=binstl|3mf] [--timeout=300] [--out=dir]
+// --out keeps each result as <dir>/<part-id>.<stl|3mf> (used by scripts/thumbnails.mjs).
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -12,7 +13,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUB = path.join(ROOT, "public");
 
 if (!isMainThread) {
-  const { file, format } = workerData;
+  const { file, format, out } = workerData;
   const { default: factory } = await import(pathToFileURL(path.join(PUB, "openscad", "openscad.js")).href);
   const wasm = await WebAssembly.compile(readFileSync(path.join(PUB, "openscad", "openscad.wasm")));
   const log = [];
@@ -37,12 +38,18 @@ if (!isMainThread) {
   try { code = inst.callMain(["/input.scad", "--backend", "Manifold", "--export-format", format, "-o", "/out"]); }
   catch (e) { code = typeof e?.status === "number" ? e.status : `crash: ${e?.message ?? e}`; }
   let bytes = 0;
-  try { bytes = inst.FS.readFile("/out").length; } catch {}
+  try {
+    const data = inst.FS.readFile("/out");
+    bytes = data.length;
+    if (out && code === 0) writeFileSync(out, data);
+  } catch {}
   parentPort.postMessage({ code, bytes, seconds: (Date.now() - t) / 1000, errors: log.filter((l) => /ERROR|WARNING/.test(l)).slice(0, 3) });
 } else {
   const argv = process.argv.slice(2);
   const format = argv.find((a) => a.startsWith("--format="))?.split("=")[1] ?? "binstl";
   const timeout = Number(argv.find((a) => a.startsWith("--timeout="))?.split("=")[1] ?? 300) * 1000;
+  const outDir = argv.find((a) => a.startsWith("--out="))?.split("=")[1];
+  if (outDir) mkdirSync(outDir, { recursive: true });
   const only = argv.filter((a) => !a.startsWith("--"));
   const engine = JSON.parse(readFileSync(path.join(PUB, "openscad", "engine.json"), "utf8"));
   console.log(`engine: ${engine.source} ${engine.label}`);
@@ -51,7 +58,7 @@ if (!isMainThread) {
   let failed = 0;
   for (const part of parts) {
     const r = await new Promise((resolve) => {
-      const w = new Worker(fileURLToPath(import.meta.url), { workerData: { file: part.file, format } });
+      const w = new Worker(fileURLToPath(import.meta.url), { workerData: { file: part.file, format, out: outDir && path.resolve(outDir, `${part.id}.${format === "3mf" ? "3mf" : "stl"}`) } });
       const timer = setTimeout(() => { w.terminate(); resolve({ code: "timeout" }); }, timeout);
       w.on("message", (m) => { clearTimeout(timer); w.terminate(); resolve(m); });
       w.on("error", (e) => { clearTimeout(timer); resolve({ code: `crash: ${e.message}` }); });
