@@ -21,7 +21,34 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 }
 .topbar h1 { font-size: 16px; margin: 0 8px 0 0; white-space: nowrap; }
 .part-picker { display: flex; align-items: center; gap: 6px; }
-.part-picker select { min-width: 240px; }
+
+/* Part picker: a button with the current part's preview, opening a grid of previews. */
+.picker { position: relative; }
+.picker-button { display: flex; align-items: center; gap: 8px; min-width: 280px; padding: 3px 8px 3px 3px; text-align: left; }
+.picker-button .picker-thumb { width: 48px; height: 36px; }
+.picker-button .picker-label { flex: 1; }
+.picker-chevron { color: var(--muted); }
+.picker-thumb {
+  display: block; flex: none; border-radius: 4px; overflow: hidden;
+  background: linear-gradient(#fff, #eef0f4);
+}
+.picker-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.picker-list {
+  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0;
+  width: min(720px, calc(100vw - 28px)); max-height: min(70vh, 620px); overflow-y: auto;
+  margin: 0; padding: 8px; list-style: none;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px;
+  background: #fff; border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(20, 24, 40, 0.18);
+}
+.picker-list[hidden] { display: none; }
+.picker-list:focus { outline: none; }
+.picker-option { display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
+.picker-option .picker-thumb { width: 100%; aspect-ratio: 4 / 3; }
+.picker-option .picker-label { font-size: 13px; line-height: 1.3; }
+.picker-option.active { background: #f1effc; }
+.picker-option[aria-selected="true"] { border-color: var(--accent); }
+.picker-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; white-space: nowrap; }
 .spacer { flex: 1; }
 .auto { display: flex; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; }
 
@@ -82,5 +109,6 @@ footer { display: flex; justify-content: space-between; gap: 12px; padding: 5px 
   main { flex-direction: column-reverse; }
   #sidebar { width: auto; height: 45vh; border-right: none; border-top: 1px solid var(--border); }
   .topbar { flex-wrap: wrap; }
-  .part-picker select { min-width: 0; }
+  .picker-button { min-width: 0; }
+  .picker-list { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
 }

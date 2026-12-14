@@ -1,10 +1,10 @@
 import { CancelledError, Engine } from "./engine";
 import { buildForm, definesFor, type Value } from "./params";
+import { PartPicker } from "./partPicker";
 import type { CatalogPart, ExportFormat, ScadParameter } from "./protocol";
 import { Viewer } from "./viewer";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const partSel = $<HTMLSelectElement>("part");
 const formHost = $("form");
 const statusEl = $("status");
 const logEl = $("log");
@@ -16,6 +16,7 @@ const mfBtn = $<HTMLButtonElement>("threemf");
 const BASE = import.meta.env.BASE_URL;
 const engine = new Engine();
 const viewer = new Viewer($("viewer"));
+const picker = new PartPicker($("part"), (p) => `${BASE}thumbs/${p.id}.webp`);
 
 let parts: CatalogPart[] = [];
 let part: CatalogPart | null = null;
@@ -81,20 +82,13 @@ async function loadCatalog() {
   const res = await fetch(`${BASE}models/catalog.json`);
   if (!res.ok) throw new Error("models/catalog.json missing. Run npm run setup.");
   parts = (await res.json()).parts;
-  partSel.replaceChildren(
-    ...parts.map((p) => {
-      const o = document.createElement("option");
-      o.value = p.id;
-      o.textContent = p.label + (p.heavy ? " (slow)" : "");
-      return o;
-    }),
-  );
+  picker.setParts(parts);
 }
 
 async function selectPart(id: string, preset: Record<string, Value> = {}) {
   const next = parts.find((p) => p.id === id) ?? parts[0];
   part = next;
-  partSel.value = next.id;
+  picker.setValue(next.id);
   params = [];
   lastStl = null;
   updateButtons();
@@ -205,7 +199,7 @@ async function export3mf() {
 }
 
 // ---------------------------------------------------------------- wiring
-partSel.onchange = () => void selectPart(partSel.value);
+picker.onChange = (id) => void selectPart(id);
 renderBtn.onclick = () => void render();
 stlBtn.onclick = () => void exportStl();
 mfBtn.onclick = () => void export3mf();
@@ -230,7 +224,7 @@ let lastWrittenHash = "";
 window.addEventListener("hashchange", () => {
   if (location.hash === lastWrittenHash) return;
   const h = readHash();
-  void selectPart(h.part ?? partSel.value, h.values);
+  void selectPart(h.part ?? part?.id ?? "I_channel", h.values);
 });
 
 (async () => {
