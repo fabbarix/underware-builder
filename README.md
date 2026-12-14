@@ -1,8 +1,15 @@
 # Underware Customizer
 
-A fully browser-based customizer for the Monokini / Underware 2.0 channel parts.
-Pick a part, change its parameters, preview it in 3D, and download STL or 3MF
-for printing. Everything runs client-side: OpenSCAD is compiled to WebAssembly
+A fully browser-based planner and customizer for Monokini / Underware 2.0 cable
+channels mounted under a desk on a Gridfinity (42 mm) baseplate.
+
+- **Desk planner:** enter the desk's width and depth, draw blockings (legs,
+  crossbars, drawers), paint the cells that get a baseplate, then drop channels
+  onto it. Plates are split into tiles that fit your print bed. You get a parts
+  list and a zip with every STL (baseplate tiles and channels).
+- **Part editor:** pick any part, change all its parameters, preview it in 3D,
+  and download STL or 3MF.
+ Everything runs client-side: OpenSCAD is compiled to WebAssembly
 and runs in a Web Worker, so the site can be hosted as static files
 (GitHub Pages, Netlify, S3, any web server). No backend.
 
@@ -54,6 +61,18 @@ reports time, size and any OpenSCAD errors. Pass part ids to test a subset,
 `--format=3mf` to test 3MF, `--timeout=<s>` per part, `--out=<dir>` to keep
 the rendered files.
 
+## Gridfinity adaptation
+
+The Monokini parts in `models/` were written for openGrid (28 mm) with snap
+grips. Here each one uses `Grid_Size = 42` and wraps its geometry in
+`gf_underware()` from `lib/gridfinity_underware.scad`: the grips are cut off at
+the channel rim and plain Gridfinity bin feet (no magnets) are added on every
+cell the channel covers. The feet are built up from the channel walls, stepping
+in at about 45 degrees, so they print without support and leave the channel open
+for cables. The baseplate is Gridfinity Extended's
+(`combined/gridfinity_baseplate.scad`, pinned in `scripts/setup.mjs`), screwed to
+the desk through its centre holes and joined with its clip connectors.
+
 ## Adding or updating parts
 
 Drop `.scad` files into `models/` and run `npm run setup`. Add a friendly name
@@ -102,3 +121,5 @@ render smoke test without deploying. One-time setup: in the repository's
 - Monokini parts: Pedro Leite, inspired by Underware 2.0 by Hands on Katie
   and BlackjackDuck. CC BY-NC-SA 4.0.
 - BOSL2: BSD-2-Clause. Liberation fonts: SIL OFL 1.1.
+- Baseplate: Gridfinity Extended by ostat, GPL-3.0. Not committed; `npm run setup`
+  downloads it.
