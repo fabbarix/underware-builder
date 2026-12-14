@@ -73,6 +73,12 @@ render smoke test without deploying. One-time setup: in the repository's
   overflows it and corrupts memory. The worker and the smoke test move the
   stack into a 16 MB block from the engine's own allocator before running
   OpenSCAD; with that, all 17 parts render.
+- **Browser stack size.** OpenSCAD + BOSL2 also recurse deeply on the
+  browser's own (JS/WebAssembly) stack, and browsers give Web Workers much
+  less of it than the page (Chrome: about a third). Most parts need close to
+  a worker's limit, so on some machines a render fails with "Maximum call
+  stack size exceeded". The app then re-runs that job on the page itself,
+  which has more room but freezes the UI while it renders.
 - **I channel, Hands on Katie texture** expects a `default.png` texture and
   OpenSCAD's experimental `surface()` function; without both it renders
   without the texture (OpenSCAD warns "Ignoring unknown function 'surface'").
