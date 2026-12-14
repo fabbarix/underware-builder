@@ -43,6 +43,8 @@ function appendLog(line: string, stream: "out" | "err") {
 }
 engine.onLog = appendLog;
 engine.onFatal = (msg) => setStatus(`OpenSCAD failed to load: ${msg}`, "error");
+engine.onMainThreadFallback = () =>
+  setStatus("This part needs more memory than the background worker has. Rendering on the page; it may freeze for a moment…", "busy");
 
 const currentKey = () => (part ? `${part.file}|${definesFor(params, values).join("|")}` : "");
 
