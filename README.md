@@ -1,0 +1,81 @@
+# Underware Customizer
+
+A fully browser-based customizer for the Monokini / Underware 2.0 channel parts.
+Pick a part, change its parameters, preview it in 3D, and download STL or 3MF
+for printing. Everything runs client-side: OpenSCAD is compiled to WebAssembly
+and runs in a Web Worker, so the site can be hosted as static files
+(GitHub Pages, Netlify, S3, any web server). No backend.
+
+## Quick start
+
+```sh
+npm install
+npm run setup      # fetch the OpenSCAD engine, BOSL2, fonts; copy the parts
+npm run dev        # http://localhost:5173
+```
+
+`npm run build` writes a static site to `dist/`; `npm run preview` serves it.
+
+## How it works
+
+| Piece | Where | Notes |
+| --- | --- | --- |
+| OpenSCAD engine | `public/openscad/openscad.{js,wasm}` | Official **OpenSCAD 2026.11-RC1 WebAssembly** release by default (see below). |
+| BOSL2 | `public/libs/BOSL2.zip` | Cloned from GitHub at a pinned commit (`BOSL2_COMMIT` in `scripts/setup.mjs`), `.scad` files only. Mounted at `/libraries/BOSL2` in the engine. |
+| Fonts | `public/fonts.zip` | Liberation fonts + `fonts.conf`, for `text()` labels. |
+| Parts | `models/*.scad` → `public/models/` | The Monokini source files, unchanged. `catalog.json` lists them. |
+| Parameters | read at runtime | The worker runs OpenSCAD with `--export-format param`, so the form always matches the file's own Customizer annotations (groups, captions, ranges, dropdowns). |
+| Preview | `src/viewer.ts` | Renders binary STL with the Manifold backend and shows it with three.js. |
+| Export | `src/main.ts` | STL reuses the preview render; 3MF is OpenSCAD's native 3MF export with the same parameters. |
+
+Only parameters you change are passed to OpenSCAD (`-D name=value`); the rest
+keep the file's defaults. Settings are kept in the URL hash, so "Copy link"
+shares an exact configuration.
+
+### Choosing the engine
+
+`npm run setup` downloads the official release from
+`https://files.openscad.org/rc/OpenSCAD-2026.11-RC1-WebAssembly-web.zip`
+(override with `OPENSCAD_WASM_URL=...`). If that host is unreachable it falls
+back to the `@lofcz/openscad-wasm` npm build, which has the same emscripten
+interface, and prints a warning. `public/openscad/engine.json` records which
+engine is installed, and the app footer shows it.
+
+```sh
+npm run setup -- --force                 # re-fetch everything
+npm run setup:npm-engine                 # force the npm fallback engine
+OPENSCAD_WASM_URL=https://... npm run setup -- --force
+```
+
+### Smoke test
+
+`npm run test:render` renders every part in Node with the installed engine and
+reports time, size and any OpenSCAD errors. Pass part ids to test a subset,
+`--format=3mf` to test 3MF, `--timeout=<s>` per part.
+
+## Adding or updating parts
+
+Drop `.scad` files into `models/` and run `npm run setup`. Add a friendly name
+in `LABELS` in `scripts/setup.mjs`. Files over 60 KB are flagged as slow and
+don't auto-render.
+
+## Known issues (as of the first build, tested on the npm fallback engine)
+
+- **Mitre channel** crashes the fallback engine while parsing
+  (`invalid address ... in funcref table`). The same file's shape is fine in
+  other parts, so this looks like an engine bug; re-check with the official RC.
+- **I channel, Hands on Katie texture** expects a `default.png` texture and
+  OpenSCAD's experimental `surface()` function; without both it renders
+  without the texture (OpenSCAD warns "Ignoring unknown function 'surface'").
+- **Text labels** use the bundled Liberation fonts; the font names in the
+  dropdown (Raleway, Noto, …) fall back to Liberation Sans.
+- The parts are the **openGrid** Monokini profile (28 mm grid). Gridfinity
+  constants are in `gridfinity_constants.scad` in the project but not yet used.
+
+## Licences
+
+- App code: MIT (see LICENSE). The OpenSCAD engine is not committed; `npm run setup`
+  downloads it, and it stays under its own GPL-2.0 licence when you deploy it.
+- Monokini parts: Pedro Leite, inspired by Underware 2.0 by Hands on Katie
+  and BlackjackDuck. CC BY-NC-SA 4.0.
+- BOSL2: BSD-2-Clause. Liberation fonts: SIL OFL 1.1.

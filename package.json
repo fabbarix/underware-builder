@@ -1,0 +1,27 @@
+{
+  "name": "underware-builder",
+  "version": "1.0.0",
+  "description": "Browser-based customizer for Monokini / Underware 2.0 channels, powered by OpenSCAD WebAssembly",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "setup:npm-engine": "node scripts/setup.mjs --engine=npm",
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc",
+    "test:render": "node scripts/smoke-test.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@lofcz/openscad-wasm": "0.0.2",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3"
+  },
+  "private": true,
+  "type": "module"
+}

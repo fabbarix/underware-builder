@@ -1,0 +1,248 @@
+import { CancelledError, Engine } from "./engine";
+import { buildForm, definesFor, type Value } from "./params";
+import type { CatalogPart, ExportFormat, ScadParameter } from "./protocol";
+import { Viewer } from "./viewer";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const partSel = $<HTMLSelectElement>("part");
+const formHost = $("form");
+const statusEl = $("status");
+const logEl = $("log");
+const autoCb = $<HTMLInputElement>("auto");
+const renderBtn = $<HTMLButtonElement>("render");
+const stlBtn = $<HTMLButtonElement>("stl");
+const mfBtn = $<HTMLButtonElement>("threemf");
+
+const BASE = import.meta.env.BASE_URL;
+const engine = new Engine();
+const viewer = new Viewer($("viewer"));
+
+let parts: CatalogPart[] = [];
+let part: CatalogPart | null = null;
+let params: ScadParameter[] = [];
+let values: Record<string, Value> = {};
+let syncForm: () => void = () => {};
+/** Last successful STL render, keyed by the defines that produced it. */
+let lastStl: { key: string; data: ArrayBuffer } | null = null;
+let renderTimer: number | undefined;
+let renderSeq = 0;
+
+function setStatus(text: string, kind: "busy" | "ok" | "error" = "ok") {
+  statusEl.textContent = text;
+  statusEl.className = `status ${kind}`;
+}
+
+function appendLog(line: string, stream: "out" | "err") {
+  const span = document.createElement("span");
+  if (stream === "err" && /ERROR|WARNING/.test(line)) span.className = "err";
+  span.textContent = line + "\n";
+  logEl.appendChild(span);
+  while (logEl.childNodes.length > 2000) logEl.firstChild!.remove();
+  logEl.scrollTop = logEl.scrollHeight;
+}
+engine.onLog = appendLog;
+engine.onFatal = (msg) => setStatus(`OpenSCAD failed to load: ${msg}`, "error");
+
+const currentKey = () => (part ? `${part.file}|${definesFor(params, values).join("|")}` : "");
+
+function updateButtons() {
+  const ready = !!part && params.length > 0;
+  renderBtn.disabled = !ready;
+  stlBtn.disabled = !ready;
+  mfBtn.disabled = !ready;
+}
+
+// ---------------------------------------------------------------- URL state
+function readHash(): { part?: string; values: Record<string, Value> } {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const vals: Record<string, Value> = {};
+  for (const [k, v] of h) {
+    if (k === "part") continue;
+    try {
+      vals[k] = JSON.parse(v);
+    } catch {
+      vals[k] = v;
+    }
+  }
+  return { part: h.get("part") ?? undefined, values: vals };
+}
+function writeHash() {
+  if (!part) return;
+  const h = new URLSearchParams({ part: part.id });
+  for (const p of params) {
+    if (JSON.stringify(values[p.name]) !== JSON.stringify(p.initial)) h.set(p.name, JSON.stringify(values[p.name]));
+  }
+  lastWrittenHash = `#${h.toString()}`;
+  history.replaceState(null, "", lastWrittenHash);
+}
+
+// ---------------------------------------------------------------- parts
+async function loadCatalog() {
+  const res = await fetch(`${BASE}models/catalog.json`);
+  if (!res.ok) throw new Error("models/catalog.json missing. Run npm run setup.");
+  parts = (await res.json()).parts;
+  partSel.replaceChildren(
+    ...parts.map((p) => {
+      const o = document.createElement("option");
+      o.value = p.id;
+      o.textContent = p.label + (p.heavy ? " (slow)" : "");
+      return o;
+    }),
+  );
+}
+
+async function selectPart(id: string, preset: Record<string, Value> = {}) {
+  const next = parts.find((p) => p.id === id) ?? parts[0];
+  part = next;
+  partSel.value = next.id;
+  params = [];
+  lastStl = null;
+  updateButtons();
+  formHost.innerHTML = '<p class="muted">Reading parameters…</p>';
+  setStatus(`Reading parameters of ${next.label}…`, "busy");
+  try {
+    const ps = await engine.params(next.file);
+    if (part !== next) return; // user switched again
+    params = ps;
+    values = {};
+    for (const p of ps) values[p.name] = structuredClone(p.initial) as Value;
+    for (const [k, v] of Object.entries(preset)) if (k in values) values[k] = v;
+    syncForm = buildForm(formHost, ps, values, onParamChange);
+    updateButtons();
+    writeHash();
+    viewer.resetFraming();
+    applyColor();
+    // Heavy textured parts take a while; don't render them until asked.
+    if (autoCb.checked && !next.heavy) await render();
+    else setStatus(next.heavy ? "This part is slow to render (up to a minute). Press Render when ready." : "Press Render to preview.");
+  } catch (e) {
+    if (e instanceof CancelledError) return;
+    setStatus(String((e as Error).message), "error");
+    formHost.innerHTML = '<p class="muted">Could not read parameters.</p>';
+  }
+}
+
+function applyColor() {
+  const c = values["Global_Color"];
+  if (typeof c === "string") viewer.setColor(c);
+}
+
+function onParamChange(name: string) {
+  writeHash();
+  if (name === "Global_Color") applyColor();
+  if (autoCb.checked && part && !part.heavy) {
+    clearTimeout(renderTimer);
+    renderTimer = window.setTimeout(() => void render(), 600);
+  }
+}
+
+// ---------------------------------------------------------------- render/export
+async function renderFormat(format: ExportFormat) {
+  if (!part) throw new Error("No part selected");
+  const defines = definesFor(params, values);
+  appendLog(`\n> ${part.file} --export-format ${format} ${defines.map((d) => `-D ${d}`).join(" ")}`, "out");
+  return engine.render(part.file, format, defines);
+}
+
+async function render(): Promise<boolean> {
+  if (!part) return false;
+  const seq = ++renderSeq;
+  const key = currentKey();
+  setStatus(`Rendering ${part.label}…`, "busy");
+  try {
+    const res = await renderFormat("binstl");
+    if (seq !== renderSeq) return false;
+    lastStl = { key, data: res.data };
+    const size = viewer.showStl(res.data);
+    setStatus(`Rendered in ${res.seconds.toFixed(1)} s · ${size.x.toFixed(1)} × ${size.y.toFixed(1)} × ${size.z.toFixed(1)} mm`);
+    return true;
+  } catch (e) {
+    if (e instanceof CancelledError) return false;
+    if (seq === renderSeq) setStatus((e as Error).message, "error");
+    return false;
+  }
+}
+
+function fileBase() {
+  const changed = definesFor(params, values)
+    .map((d) => d.replace(/[^A-Za-z0-9=.-]+/g, ""))
+    .filter((d) => /Units|Height|Width|Length/.test(d))
+    .map((d) => d.split("=")[1])
+    .slice(0, 3);
+  return ["monokini", part!.id, ...changed].join("_");
+}
+
+function download(data: ArrayBuffer, name: string, mime: string) {
+  const url = URL.createObjectURL(new Blob([data], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+async function exportStl() {
+  if (!part) return;
+  if (!lastStl || lastStl.key !== currentKey()) {
+    if (!(await render())) return;
+  }
+  download(lastStl!.data, `${fileBase()}.stl`, "model/stl");
+}
+
+async function export3mf() {
+  if (!part) return;
+  const seq = ++renderSeq;
+  setStatus(`Building 3MF for ${part.label}…`, "busy");
+  try {
+    const res = await renderFormat("3mf");
+    if (seq !== renderSeq) return;
+    download(res.data, `${fileBase()}.3mf`, "model/3mf");
+    setStatus(`3MF ready (${res.seconds.toFixed(1)} s)`);
+  } catch (e) {
+    if (e instanceof CancelledError) return;
+    setStatus((e as Error).message, "error");
+  }
+}
+
+// ---------------------------------------------------------------- wiring
+partSel.onchange = () => void selectPart(partSel.value);
+renderBtn.onclick = () => void render();
+stlBtn.onclick = () => void exportStl();
+mfBtn.onclick = () => void export3mf();
+$("frame").onclick = () => viewer.frame();
+$("reset-all").onclick = () => {
+  for (const p of params) values[p.name] = structuredClone(p.initial) as Value;
+  syncForm();
+  onParamChange("Global_Color");
+};
+$("share").onclick = async () => {
+  writeHash();
+  try {
+    await navigator.clipboard.writeText(location.href);
+    setStatus("Link copied.");
+  } catch {
+    setStatus("Copy the address bar to share these settings.");
+  }
+};
+
+// Follow links that change the part or settings in the hash (e.g. a pasted share link).
+let lastWrittenHash = "";
+window.addEventListener("hashchange", () => {
+  if (location.hash === lastWrittenHash) return;
+  const h = readHash();
+  void selectPart(h.part ?? partSel.value, h.values);
+});
+
+(async () => {
+  fetch(`${BASE}openscad/engine.json`)
+    .then((r) => r.json())
+    .then((m) => ($("engine-label").textContent = `Engine: ${m.source === "official" ? "OpenSCAD " : ""}${m.label}`))
+    .catch(() => {});
+  try {
+    await loadCatalog();
+    const h = readHash();
+    await selectPart(h.part ?? "I_channel", h.values);
+  } catch (e) {
+    setStatus((e as Error).message, "error");
+  }
+})();

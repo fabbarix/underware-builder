@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Underware Customizer</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M1 4h3v8h8V4h3v11H1z%22 fill=%22%235b4bc4%22/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <h1>Underware Customizer</h1>
+      <label class="part-picker">
+        <span>Part</span>
+        <select id="part"></select>
+      </label>
+      <div class="spacer"></div>
+      <label class="auto"><input type="checkbox" id="auto" checked /> Auto-render</label>
+      <button id="render" class="primary">Render</button>
+      <button id="stl" disabled>Download STL</button>
+      <button id="threemf" disabled>Download 3MF</button>
+    </header>
+    <main>
+      <aside id="sidebar">
+        <div class="sidebar-head">
+          <strong>Parameters</strong>
+          <button id="reset-all" class="link">Reset all</button>
+          <button id="share" class="link" title="Copy a link with these settings">Copy link</button>
+        </div>
+        <div id="form"><p class="muted">Loading…</p></div>
+      </aside>
+      <section id="stage">
+        <div id="viewer"></div>
+        <div id="status" class="status">Starting OpenSCAD…</div>
+        <div class="stage-tools">
+          <button id="frame" title="Fit the part in view">Fit view</button>
+        </div>
+        <details id="console">
+          <summary>OpenSCAD console</summary>
+          <pre id="log"></pre>
+        </details>
+      </section>
+    </main>
+    <footer>
+      <span id="engine-label"></span>
+      <span>Parts: Monokini by Pedro Leite, inspired by Underware 2.0 (Hands on Katie, BlackjackDuck). CC BY-NC-SA 4.0.</span>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
