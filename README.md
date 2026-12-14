@@ -64,14 +64,22 @@ the rendered files.
 ## Gridfinity adaptation
 
 The Monokini parts in `models/` were written for openGrid (28 mm) with snap
-grips. Here each one uses `Grid_Size = 42` and wraps its geometry in
-`gf_underware()` from `lib/gridfinity_underware.scad`: the grips are cut off at
-the channel rim and plain Gridfinity bin feet (no magnets) are added on every
-cell the channel covers. The feet are built up from the channel walls, stepping
-in at about 45 degrees, so they print without support and leave the channel open
-for cables. The baseplate is Gridfinity Extended's
-(`combined/gridfinity_baseplate.scad`, pinned in `scripts/setup.mjs`), screwed to
-the desk through its centre holes and joined with its clip connectors.
+grips. Here each one uses `Grid_Size = 42`, stubs out its grip modules, and wraps
+its geometry in `gf_underware()` from `lib/gridfinity_underware.scad`, which adds
+plain Gridfinity bin feet (no magnets) on the cells the channel covers. By
+default there is one empty cell between feet (`Empty_Cells_Between_Feet`). The
+feet are built up from the channel walls, stepping in at about 45 degrees, so they
+print without support and leave the channel open for cables.
+
+The web app renders these parts in two passes: the first exports the channel
+walls as DXF (`GF_Walls_Only`), the second builds the feet from that file
+(`GF_Walls_File`). Doing both in one run nests too deep for a browser worker's
+stack and evaluates the part several times. Desktop OpenSCAD can still open the
+files directly; it just does it in one (slower) pass.
+
+The baseplate is Gridfinity Extended's (`combined/gridfinity_baseplate.scad`,
+pinned in `scripts/setup.mjs`), screwed to the desk through its centre holes and
+joined with its clip connectors.
 
 ## Adding or updating parts
 

@@ -156,10 +156,6 @@ async function setupFonts() {
 const LABELS = {
   I_channel: "I channel (straight)",
   I_bridge_channel: "I bridge channel",
-  I_channel_hok: "I channel, Hands on Katie texture",
-  I_channel_leaf: "I channel, leaf texture",
-  I_channel_tex: "I channel, textured",
-  I_channel_wood: "I channel, wood texture",
   I_height_change_channel: "I channel, height change",
   I_width_change_channel: "I channel, width change",
   L_channel: "L channel (corner)",

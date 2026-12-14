@@ -61,6 +61,8 @@ export class Planner {
       this.params[p.id] = p.params;
     }
     this.layout = this.load();
+    // Drop parts that no longer exist (e.g. removed from the catalog since the plan was saved).
+    this.layout.items = this.layout.items.filter((it) => it.part in this.files);
 
     this.side = el("aside", { className: "planner-side" });
     this.stage = el("section", { className: "planner-stage" });

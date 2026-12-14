@@ -58,7 +58,7 @@ Cord_Side_Cutouts = "Both Sides"; //[Left Side, Right Side, Both Sides, None]
 //Width of each cord cutout (in mm)
 Cord_Cutout_Width = 12;
 //Distance between cord cutouts (in mm)
-Distance_Between_Cutouts = 28;
+Distance_Between_Cutouts = 42;
 //Distance (in mm) to offset cutouts along Y axis. Forward is positive, back is negative
 Shift_Cutouts_Forward_or_Back = 0;
 
@@ -85,18 +85,20 @@ Text_Emboss = false; // [true, false]
 /*[Advanced Options]*/
 //Color of part (color names found at https://en.wikipedia.org/wiki/Web_colors)
 Global_Color = "SlateBlue";
-//Suppression string Key: N - None, L - Left suppressed, R - Right suppressed, B - Both suppressed. With multiple channels, separate them with comma.
-Suppress_Connectors = ""; // 
 // Decorative option
 Decorative = false; // [true, false] - If true, the profile will be decorative and not functional. This is useful for creating a decorative channel without the need for connectors or cutouts.
 Decorative_Height = 1; // Height of the decorative profile in mm. This is only used if Decorative is true.
 Decorative_Width = 17.6; // Width of the decorative profile in mm, subject to min and max size. This is only used if Decorative is true.
 // Support bridging separation
 Support_Bridging_Separation = 20; // Separation between the support bridges in mm. This is only used if Decorative is true.
-// Grip flare in degrees
-Grip_Flare = 0; // [0:0.1:15] 
+
+/*[Gridfinity]*/
+//Empty cells between feet (0 = a foot on every cell)
+Empty_Cells_Between_Feet = 1; //[0:1:5]
 
 /*[Hidden]*/
+Suppress_Connectors = "";
+Grip_Flare = 0;
 //Units of measurement (in mm) for hole and length spacing. Multiboard is 25mm. Untested
 Grid_Size = 42;
 channelWidthSeparation = 0.8; //distance between the two channels in the openGrid profile
@@ -127,7 +129,7 @@ Debug_Show_Grid = false;
 Show_Attached = false;
 
 // Gridfinity: the openGrid grips are replaced by Gridfinity feet (see lib/gridfinity_underware.scad).
-gf_underware(rim_z = Channel_Total_Height - baseHeight, offset = [0, 0], max_cells = ceil((max(X_Channel_Length_in_Units_Y_Axis_Bottom, X_Channel_Length_in_Units_Y_Axis_Top, X_Channel_Length_in_Units_X_Axis_Left, X_Channel_Length_in_Units_X_Axis_Right)) / 2) + 2) {
+gf_underware(rim_z = Channel_Total_Height - baseHeight, offset = [0, 0], every = Empty_Cells_Between_Feet + 1, max_cells = ceil((max(X_Channel_Length_in_Units_Y_Axis_Bottom, X_Channel_Length_in_Units_Y_Axis_Top, X_Channel_Length_in_Units_X_Axis_Left, X_Channel_Length_in_Units_X_Axis_Right)) / 2) + 2) {
 
 
 //module mw_plate_1 {
@@ -196,7 +198,7 @@ zrot_copies(n = 2) {
 ***BEGIN MODULES***
 
 */
-module monokiniGrip(widthMM = 26.4, heightMM = 22, flareAngle = 0) {
+module monokiniGrip_openGrid(widthMM = 26.4, heightMM = 22, flareAngle = 0) {
 
         
         snapCaptureStrength = 0.7;
@@ -346,7 +348,7 @@ module monokiniChannel(lengthMM = 28, widthMM = 26.4, heightMM = 22, anchor, spi
  }
 
 
-module monokiniGripFlared(widthMM = 26.4, heightMM = 22, flareAngle = 0) {
+module monokiniGripFlared_openGrid(widthMM = 26.4, heightMM = 22, flareAngle = 0) {
 
         
         snapCaptureStrength = 0.7;
@@ -400,7 +402,7 @@ module monokiniGripFlared(widthMM = 26.4, heightMM = 22, flareAngle = 0) {
     }
 }
 
-module monokiniGripFlaredCut(widthMM = 26.4, heightMM = 22, flareAngle = 0) {
+module monokiniGripFlaredCut_openGrid(widthMM = 26.4, heightMM = 22, flareAngle = 0) {
 
         
         snapCaptureStrength = 0.7;
@@ -523,3 +525,9 @@ if (Decorative) {
 //calculate the max x and y points. Useful in calculating size of an object when the path are all positive variables originating from [0,0]
 function maxX(path) = max([for (p = path) p[0]]) + abs(min([for (p = path) p[0]]));
 function maxY(path) = max([for (p = path) p[1]]) + abs(min([for (p = path) p[1]]));
+
+// Gridfinity: the openGrid snap grips (and their flare cuts) are replaced by
+// Gridfinity feet, so the grip modules draw nothing. Originals kept as *_openGrid.
+module monokiniGrip(widthMM = 0, heightMM = 0, flareAngle = 0) {}
+module monokiniGripFlared(widthMM = 0, heightMM = 0, flareAngle = 0) {}
+module monokiniGripFlaredCut(widthMM = 0, heightMM = 0, flareAngle = 0) {}
