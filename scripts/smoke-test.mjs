@@ -16,10 +16,19 @@ if (!isMainThread) {
   const { default: factory } = await import(pathToFileURL(path.join(PUB, "openscad", "openscad.js")).href);
   const wasm = await WebAssembly.compile(readFileSync(path.join(PUB, "openscad", "openscad.wasm")));
   const log = [];
+  let exports;
   const inst = await factory({
     noInitialRun: true, print: (l) => log.push(l), printErr: (l) => log.push(l),
-    instantiateWasm(imports, done) { WebAssembly.instantiate(wasm, imports).then(done); return {}; },
+    instantiateWasm(imports, done) { WebAssembly.instantiate(wasm, imports).then((i) => { exports = i.exports; done(i); }); return {}; },
   });
+  // Same stack relocation as src/worker.ts (the engine's built-in C stack is ~124 KB).
+  const js = readFileSync(path.join(PUB, "openscad", "openscad.js"), "utf8");
+  const memalign = /_emscripten_builtin_memalign=wasmExports\["(\w+)"\]/.exec(js)?.[1];
+  const restore = /__emscripten_stack_restore=wasmExports\["(\w+)"\]/.exec(js)?.[1];
+  if (memalign && restore && !process.env.NO_STACK_FIX) {
+    const size = 16 << 20;
+    exports[restore](exports[memalign](16, size) + size);
+  }
   const libs = { ...prefixed(unzipSync(readFileSync(path.join(PUB, "libs", "BOSL2.zip"))), "/libraries/BOSL2/"), ...prefixed(unzipSync(readFileSync(path.join(PUB, "fonts.zip"))), "/") };
   for (const [p, d] of Object.entries(libs)) { inst.FS.mkdirTree(p.slice(0, p.lastIndexOf("/"))); inst.FS.writeFile(p, d); }
   inst.FS.writeFile("/input.scad", readFileSync(path.join(PUB, "models", file)));

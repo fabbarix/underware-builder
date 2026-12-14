@@ -22,6 +22,7 @@ type OpenSCADInstance = { FS: EmscriptenFS; callMain(args: string[]): number };
 type Factory = (opts: Record<string, unknown>) => Promise<OpenSCADInstance>;
 
 let factoryP: Promise<Factory> | undefined;
+let stackHooksP: Promise<StackHooks | null> | undefined;
 let wasmP: Promise<WebAssembly.Module> | undefined;
 let libsP: Promise<Record<string, Uint8Array>> | undefined;
 const sourceCache = new Map<string, Promise<Uint8Array>>();
@@ -29,6 +30,31 @@ const sourceCache = new Map<string, Promise<Uint8Array>>();
 function loadFactory(): Promise<Factory> {
   return (factoryP ??= import(/* @vite-ignore */ asset("openscad/openscad.js")).then((m) => m.default as Factory));
 }
+// The official OpenSCAD WebAssembly build has a ~124 KB C stack. Deeply nested
+// BOSL2 code (e.g. the mitre channel's seven chained transforms) overflows it
+// and corrupts memory ("null function or function signature mismatch").
+// We move the stack into a large block from the engine's own allocator before
+// running main(). The export names are minified, so read them from openscad.js.
+const STACK_BYTES = 16 << 20;
+type StackHooks = { memalign: string; stackRestore: string };
+function loadStackHooks(): Promise<StackHooks | null> {
+  return (stackHooksP ??= fetch(asset("openscad/openscad.js"))
+    .then((r) => r.text())
+    .then((js) => {
+      const memalign = /_emscripten_builtin_memalign=wasmExports\["(\w+)"\]/.exec(js)?.[1];
+      const stackRestore = /__emscripten_stack_restore=wasmExports\["(\w+)"\]/.exec(js)?.[1];
+      return memalign && stackRestore ? { memalign, stackRestore } : null;
+    })
+    .catch(() => null));
+}
+function growStack(exports: WebAssembly.Exports, hooks: StackHooks | null) {
+  if (!hooks) return;
+  const memalign = exports[hooks.memalign] as (align: number, size: number) => number;
+  const restore = exports[hooks.stackRestore] as (sp: number) => void;
+  const base = memalign(16, STACK_BYTES);
+  if (base) restore(base + STACK_BYTES);
+}
+
 function loadWasm(): Promise<WebAssembly.Module> {
   return (wasmP ??= (async () => {
     const res = await fetch(asset("openscad/openscad.wasm"));
@@ -67,7 +93,8 @@ function loadSource(file: string) {
 const post = (msg: WorkerResponse, transfer: Transferable[] = []) => self.postMessage(msg, transfer);
 
 async function newInstance(id: number, log: string[]) {
-  const [factory, wasm, libs] = await Promise.all([loadFactory(), loadWasm(), loadLibs()]);
+  const [factory, wasm, libs, hooks] = await Promise.all([loadFactory(), loadWasm(), loadLibs(), loadStackHooks()]);
+  let exports: WebAssembly.Exports | undefined;
   const onLine = (stream: "out" | "err") => (line: string) => {
     log.push(line);
     post({ id, type: "log", stream, line });
@@ -77,10 +104,14 @@ async function newInstance(id: number, log: string[]) {
     print: onLine("out"),
     printErr: onLine("err"),
     instantiateWasm(imports: WebAssembly.Imports, done: (i: WebAssembly.Instance) => void) {
-      WebAssembly.instantiate(wasm, imports).then(done);
+      WebAssembly.instantiate(wasm, imports).then((i) => {
+        exports = i.exports;
+        done(i);
+      });
       return {};
     },
   });
+  if (exports) growStack(exports, hooks);
   for (const [p, data] of Object.entries(libs)) {
     inst.FS.mkdirTree(p.slice(0, p.lastIndexOf("/")) || "/");
     inst.FS.writeFile(p, data);

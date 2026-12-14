@@ -59,11 +59,20 @@ Drop `.scad` files into `models/` and run `npm run setup`. Add a friendly name
 in `LABELS` in `scripts/setup.mjs`. Files over 60 KB are flagged as slow and
 don't auto-render.
 
-## Known issues (as of the first build, tested on the npm fallback engine)
+## Deployment
 
-- **Mitre channel** crashes the fallback engine while parsing
-  (`invalid address ... in funcref table`). The same file's shape is fine in
-  other parts, so this looks like an engine bug; re-check with the official RC.
+`.github/workflows/pages.yml` builds the site on every push to `main` and
+publishes `dist/` to GitHub Pages. Pull requests run the same build and a
+render smoke test without deploying. One-time setup: in the repository's
+**Settings → Pages**, set **Source** to **GitHub Actions**.
+
+## Known issues (official OpenSCAD 2026.11-RC1 engine)
+
+- **Engine stack size.** The RC1 WebAssembly build has a ~124 KB C stack.
+  Deeply nested BOSL2 code (the mitre channel chains seven transforms)
+  overflows it and corrupts memory. The worker and the smoke test move the
+  stack into a 16 MB block from the engine's own allocator before running
+  OpenSCAD; with that, all 17 parts render.
 - **I channel, Hands on Katie texture** expects a `default.png` texture and
   OpenSCAD's experimental `surface()` function; without both it renders
   without the texture (OpenSCAD warns "Ignoring unknown function 'surface'").

@@ -1,0 +1,59 @@
+name: Build and deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Downloads the official OpenSCAD WebAssembly build, BOSL2 and fonts into public/.
+      # Fail instead of silently shipping the npm fallback engine.
+      - name: Fetch OpenSCAD engine, BOSL2, fonts and parts
+        run: |
+          npm run setup
+          node -e 'const m=require("./public/openscad/engine.json"); console.log(m); if (m.source !== "official") process.exit(1)'
+
+      - name: Type-check and build
+        run: npm run build
+
+      - name: Render smoke test
+        run: npm run test:render -- I_channel mitre_channel text_label --timeout=120
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: dist
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
