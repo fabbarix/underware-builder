@@ -166,7 +166,7 @@ function fileBase() {
     .filter((d) => /Units|Height|Width|Length/.test(d))
     .map((d) => d.split("=")[1])
     .slice(0, 3);
-  return ["monokini", part!.id, ...changed].join("_");
+  return ["underware", part!.id, ...changed].join("_");
 }
 
 function download(data: ArrayBuffer, name: string, mime: string) {

@@ -31,19 +31,15 @@ export const newLayout = (): Layout => ({
 
 // ------------------------------------------------------------------ shared settings
 
-export interface Setting { name: string; label: string; initial: Value; min?: number; max?: number; step?: number; options?: string[]; help?: string }
+export interface Setting { name: string; label: string; initial: Value; min?: number; max?: number; step?: number; options?: string[]; choices?: [number, string][]; help?: string }
 
 /** Channel settings applied to every part that has them (a part's own value wins). */
 export const CHANNEL_SETTINGS: Setting[] = [
-  { name: "Channel_Total_Height", label: "Channel height (mm)", initial: 22, min: 10, max: 72, step: 6, help: "The Gridfinity feet add 4.75 mm on top. Parts with their own height settings (bridges, height and width changes) keep those." },
-  { name: "Empty_Cells_Between_Feet", label: "Empty cells between feet", initial: 1, min: 0, max: 5, step: 1, help: "1 puts a Gridfinity foot on every other cell; 0 on every cell." },
-  { name: "Number_of_Cord_Cutouts", label: "Cord cutouts per part", initial: 0, min: 0, max: 20, step: 1 },
-  { name: "Cord_Side_Cutouts", label: "Cutout side", initial: "Both Sides", options: ["Left Side", "Right Side", "Both Sides", "None", "Left Side Top", "Right Side Top"] },
-  { name: "Cord_Cutout_Width", label: "Cutout width (mm)", initial: 12, min: 4, max: 30, step: 1 },
-  { name: "Distance_Between_Cutouts", label: "Cutout spacing (mm)", initial: 42, min: 10, max: 200, step: 1 },
-  { name: "Decorative", label: "Decorative profile", initial: false },
-  { name: "Global_Color", label: "Preview colour", initial: "SlateBlue" },
-];
+  { name: "Height_Units", label: "Channel height", initial: 6, choices: Array.from({ length: 9 }, (_, i) => [i + 2, `${i + 2} units (${(i + 2) * 7} mm)`] as [number, string]),
+    help: "Gridfinity height units of 7 mm, measured from the baseplate down. The clips sit inside the baseplate." },
+  { name: "Clip_Flare", label: "Clip flare (degrees)", initial: 0, choices: Array.from({ length: 11 }, (_, i) => [i / 2, i ? `${i / 2}°` : "0° (straight)"] as [number, string]),
+    help: "How far the clips lean out to grip the baseplate. Above 0, slits free the wall under each clip so it springs on its own." },
+]
 
 /** Gridfinity Extended baseplate settings applied to every tile. */
 export const PLATE_SETTINGS: Setting[] = [
@@ -118,35 +114,7 @@ const jog = (pre: string): Kind => ({
 });
 
 export const KINDS: Record<string, Kind> = {
-  I_channel: straight("Channel_Length_Units"),
-  I_bridge_channel: straight("Channel_Length_Units"),
-  I_height_change_channel: straight("Channel_Length_Units"),
-  I_width_change_channel: {
-    params: [["Channel_Length_Units", "Length (cells)", 3], ["Rise_Distance_Units", "Shift sideways (cells)", 1]],
-    cells: (n) => rect(0, n("Rise_Distance_Units", 1), 0, Math.max(1, n("Channel_Length_Units", 3)) - 1),
-  },
-  text_label: straight("Label_Length_Units", "Label_Width_in_Units"),
-  L_channel: corner,
-  mitre_channel: corner,
-  cable_winder: corner,
-  T_channel: {
-    params: [["T_Channel_Length_in_Units_Y_Axis", "Stem (cells)", 1], ["T_Channel_Length_in_Units_X_Axis_Left", "Left arm (cells)", 1],
-      ["T_Channel_Length_in_Units_X_Axis_Right", "Right arm (cells)", 1]],
-    cells: (n) => [[0, 0], ...range(1, n("T_Channel_Length_in_Units_Y_Axis", 1)).map((y) => [0, -y] as [number, number]),
-      ...range(1, n("T_Channel_Length_in_Units_X_Axis_Left", 1)).map((x) => [-x, 0] as [number, number]),
-      ...range(1, n("T_Channel_Length_in_Units_X_Axis_Right", 1)).map((x) => [x, 0] as [number, number])],
-  },
-  X_channel: {
-    params: [["X_Channel_Length_in_Units_Y_Axis_Top", "Up arm (cells)", 1], ["X_Channel_Length_in_Units_Y_Axis_Bottom", "Down arm (cells)", 1],
-      ["X_Channel_Length_in_Units_X_Axis_Left", "Left arm (cells)", 1], ["X_Channel_Length_in_Units_X_Axis_Right", "Right arm (cells)", 1]],
-    cells: (n) => [[0, 0], ...range(1, n("X_Channel_Length_in_Units_Y_Axis_Top", 1)).map((y) => [0, y] as [number, number]),
-      ...range(1, n("X_Channel_Length_in_Units_Y_Axis_Bottom", 1)).map((y) => [0, -y] as [number, number]),
-      ...range(1, n("X_Channel_Length_in_Units_X_Axis_Left", 1)).map((x) => [-x, 0] as [number, number]),
-      ...range(1, n("X_Channel_Length_in_Units_X_Axis_Right", 1)).map((x) => [x, 0] as [number, number])],
-  },
-  S_channel: jog("S_Channel"),
-  diagonal_channel: jog("Diagonal_Channel"),
-  bridge_channel: jog("Bridge_Channel"),
+  I_channel: { params: [["Length_Units", "Length (cells)", 3]], cells: (n) => rect(0, 0, 0, Math.max(1, n("Length_Units", 1)) - 1) },
 };
 
 export const placeable = (partId: string) => partId in KINDS;
