@@ -155,18 +155,6 @@ async function setupFonts() {
 // ---------------------------------------------------------------- models
 const LABELS = {
   I_channel: "I channel (straight)",
-  I_bridge_channel: "I bridge channel",
-  I_height_change_channel: "I channel, height change",
-  I_width_change_channel: "I channel, width change",
-  L_channel: "L channel (corner)",
-  S_channel: "S channel",
-  T_channel: "T channel",
-  X_channel: "X channel (cross)",
-  bridge_channel: "Bridge channel",
-  cable_winder: "Cable winder",
-  diagonal_channel: "Diagonal channel",
-  mitre_channel: "Mitre channel",
-  text_label: "Text label",
   gridfinity_baseplate: "Gridfinity baseplate",
 };
 

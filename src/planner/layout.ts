@@ -119,34 +119,6 @@ const jog = (pre: string): Kind => ({
 
 export const KINDS: Record<string, Kind> = {
   I_channel: straight("Channel_Length_Units"),
-  I_bridge_channel: straight("Channel_Length_Units"),
-  I_height_change_channel: straight("Channel_Length_Units"),
-  I_width_change_channel: {
-    params: [["Channel_Length_Units", "Length (cells)", 3], ["Rise_Distance_Units", "Shift sideways (cells)", 1]],
-    cells: (n) => rect(0, n("Rise_Distance_Units", 1), 0, Math.max(1, n("Channel_Length_Units", 3)) - 1),
-  },
-  text_label: straight("Label_Length_Units", "Label_Width_in_Units"),
-  L_channel: corner,
-  mitre_channel: corner,
-  cable_winder: corner,
-  T_channel: {
-    params: [["T_Channel_Length_in_Units_Y_Axis", "Stem (cells)", 1], ["T_Channel_Length_in_Units_X_Axis_Left", "Left arm (cells)", 1],
-      ["T_Channel_Length_in_Units_X_Axis_Right", "Right arm (cells)", 1]],
-    cells: (n) => [[0, 0], ...range(1, n("T_Channel_Length_in_Units_Y_Axis", 1)).map((y) => [0, -y] as [number, number]),
-      ...range(1, n("T_Channel_Length_in_Units_X_Axis_Left", 1)).map((x) => [-x, 0] as [number, number]),
-      ...range(1, n("T_Channel_Length_in_Units_X_Axis_Right", 1)).map((x) => [x, 0] as [number, number])],
-  },
-  X_channel: {
-    params: [["X_Channel_Length_in_Units_Y_Axis_Top", "Up arm (cells)", 1], ["X_Channel_Length_in_Units_Y_Axis_Bottom", "Down arm (cells)", 1],
-      ["X_Channel_Length_in_Units_X_Axis_Left", "Left arm (cells)", 1], ["X_Channel_Length_in_Units_X_Axis_Right", "Right arm (cells)", 1]],
-    cells: (n) => [[0, 0], ...range(1, n("X_Channel_Length_in_Units_Y_Axis_Top", 1)).map((y) => [0, y] as [number, number]),
-      ...range(1, n("X_Channel_Length_in_Units_Y_Axis_Bottom", 1)).map((y) => [0, -y] as [number, number]),
-      ...range(1, n("X_Channel_Length_in_Units_X_Axis_Left", 1)).map((x) => [-x, 0] as [number, number]),
-      ...range(1, n("X_Channel_Length_in_Units_X_Axis_Right", 1)).map((x) => [x, 0] as [number, number])],
-  },
-  S_channel: jog("S_Channel"),
-  diagonal_channel: jog("Diagonal_Channel"),
-  bridge_channel: jog("Bridge_Channel"),
 };
 
 export const placeable = (partId: string) => partId in KINDS;
