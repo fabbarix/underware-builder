@@ -5,6 +5,7 @@ import { deflateSync, inflateSync, strFromU8, strToU8, zipSync } from "fflate";
 import type { Engine } from "../engine";
 import { PieceCache, showPiece, type PieceRef } from "./pieces";
 import { Desk3D } from "./view3d";
+import { packPlates } from "./plates";
 import type { Value } from "../params";
 import type { CatalogPart } from "../protocol";
 import {
@@ -247,6 +248,14 @@ export class Planner {
     this.sections.problems = el("div");
     const exportBtn = el("button", { type: "button", className: "primary" }, "Download all STLs (.zip)");
     exportBtn.onclick = () => void this.exportZip(exportBtn);
+    const packSel = el("select", { className: "pack-select" },
+      el("option", { value: "parts" }, "One STL per part"),
+      el("option", { value: "plates" }, "Full print plates for my bed"));
+    packSel.value = localStorage.getItem(PACK_KEY) === "plates" ? "plates" : "parts";
+    packSel.onchange = () => localStorage.setItem(PACK_KEY, packSel.value);
+    this.packSel = packSel;
+    const packField = el("label", { className: "pfield" }, el("span", {}, "Files in the zip"), packSel,
+      el("span", { className: "help" }, "Full plates fill the printer bed set above with as many pieces as fit, all copies included."));
     const saveBtn = el("button", { type: "button" }, "Save plan");
     saveBtn.onclick = () => download(strToU8(JSON.stringify(this.layout, null, 2)), "desk-plan.json", "application/json");
     const openInp = el("input", { type: "file", accept: ".json,application/json" });
@@ -292,6 +301,7 @@ export class Planner {
     const out = el("section", { className: "psec" },
       cardHead("Parts list", "5"),
       this.sections.problems, this.sections.bom,
+      packField,
       el("div", { className: "prow wrap" }, exportBtn),
       el("div", { className: "prow wrap" }, saveBtn, openBtn, linkBtn, newBtn, openInp),
     );
@@ -304,6 +314,7 @@ export class Planner {
     this.renderSettings();
   }
 
+  private packSel!: HTMLSelectElement;
   private bedSelect!: HTMLSelectElement;
   private bedPicker() {
     const sel = el("select", { className: "bed-select" });
@@ -953,6 +964,8 @@ export class Planner {
     btn.disabled = true;
     const files: Record<string, Uint8Array> = {};
     const bom: string[] = ["Underware desk plan, Gridfinity 42 mm", ""];
+    const plates = this.packSel.value === "plates";
+    const pieces: { label: string; stl: ArrayBuffer; qty: number }[] = [];
     try {
       for (const [i, line] of lines.entries()) {
         this.flash(`Rendering ${i + 1} of ${lines.length}: ${line.label}…`, "busy");
@@ -961,9 +974,27 @@ export class Planner {
           continue;
         }
         const data = await this.cache.get({ file: line.file, defines: line.defines });
+        if (plates) {
+          pieces.push({ label: line.label, stl: data, qty: line.qty });
+          bom.push(`${line.printOne ? `print ${line.qty}: ` : `${line.qty} x `}${line.label}`);
+          continue;
+        }
         const name = `${line.kind === "plate" ? "baseplates" : "channels"}/${line.filename.replace(/[^A-Za-z0-9_.-]+/g, "_")}${line.printOne ? `_print${line.qty}` : `_x${line.qty}`}.stl`;
         files[name] = new Uint8Array(data);
         bom.push(`${line.printOne ? `print ${line.qty}: ` : `${line.qty} x `}${line.label}  ->  ${name}`);
+      }
+      let count = Object.keys(files).length;
+      if (plates) {
+        this.flash("Arranging pieces on print plates…", "busy");
+        const { w, d } = this.layout.bed;
+        const packed = packPlates(pieces, w, d);
+        bom.push("", `Print plates for a ${w} x ${d} mm bed:`);
+        for (const [i, pl] of packed.entries()) {
+          const name = `plates/plate_${String(i + 1).padStart(2, "0")}.stl`;
+          files[name] = pl.stl;
+          bom.push(`${name}: ${pl.contents.join(", ")}${pl.oversize ? "  (larger than the bed!)" : ""}`);
+        }
+        count = packed.length;
       }
       const { screws } = bomOf(this.layout, this.files, this.labels, this.params);
       bom.push("", `${screws} screws (countersunk, about 4 mm) to fix the baseplates under the desk.`);
@@ -971,7 +1002,7 @@ export class Planner {
       files["parts-list.txt"] = strToU8(bom.join("\n") + "\n");
       files["desk-plan.json"] = strToU8(JSON.stringify(this.layout, null, 2));
       download(zipSync(files, { level: 6 }), "underware-desk.zip", "application/zip");
-      this.flash(`Exported ${lines.length} STL files.`);
+      this.flash(plates ? `Exported ${count} print plates.` : `Exported ${count} STL files.`);
     } catch (e) {
       this.flash(`Export failed: ${(e as Error).message}`, "error");
     } finally {
@@ -980,6 +1011,7 @@ export class Planner {
   }
 }
 
+const PACK_KEY = "underware-pack";
 const snap = (v: number) => Math.round(v / 5) * 5;
 
 function download(data: Uint8Array, name: string, mime: string) {
