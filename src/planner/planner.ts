@@ -28,6 +28,9 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string,
   e.append(...kids);
   return e;
 };
+
+const cardHead = (title: string, step?: string) =>
+  el("h3", { className: "card-head" }, ...(step ? [el("span", { className: "step" }, step)] : []), el("span", {}, title));
 const svg = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}) => {
   const e = document.createElementNS(SVGNS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
@@ -153,7 +156,7 @@ export class Planner {
     const l = () => this.layout;
 
     const desk = el("section", { className: "psec" },
-      el("h3", {}, "1. Desk"),
+      cardHead("Desk", "1"),
       el("div", { className: "prow" },
         num("dw", "Width", () => l().desk.w, (v) => (l().desk.w = v), PITCH),
         num("dd", "Depth", () => l().desk.d, (v) => (l().desk.d = v), PITCH)),
@@ -167,7 +170,7 @@ export class Planner {
       return b;
     };
     const blocks = el("section", { className: "psec" },
-      el("h3", {}, "2. Blockings"),
+      cardHead("Blockings", "2"),
       el("div", { className: "prow" }, toolBtn("block", "Draw blocking", "Drag a rectangle for a leg, crossbar or drawer")),
       el("p", { className: "help" }, "Legs, crossbars, drawers: anything a plate can't go on. Select one to type its exact size."),
     );
@@ -190,7 +193,7 @@ export class Planner {
       this.commit();
     };
     const paint = el("section", { className: "psec" },
-      el("h3", {}, "3. Baseplate"),
+      cardHead("Baseplate", "3"),
       el("div", { className: "prow" }, toolBtn("paint", "Paint", "Drag over cells to add baseplate"), toolBtn("erase", "Erase", "Drag over cells to remove baseplate"), fillBtn, clearBtn),
       this.bedPicker(),
       el("div", { className: "prow" },
@@ -214,7 +217,7 @@ export class Planner {
       pal.append(b);
     }
     const parts = el("section", { className: "psec" },
-      el("h3", {}, "4. Channels"),
+      cardHead("Channels", "4"),
       el("div", { className: "prow" }, toolBtn("select", "Select / move", "Select, move and rotate parts")),
       pal,
     );
@@ -268,14 +271,14 @@ export class Planner {
       this.fit();
     };
     const out = el("section", { className: "psec" },
-      el("h3", {}, "5. Parts list"),
+      cardHead("Parts list", "5"),
       this.sections.problems, this.sections.bom,
       el("div", { className: "prow wrap" }, exportBtn),
       el("div", { className: "prow wrap" }, saveBtn, openBtn, linkBtn, newBtn, openInp),
     );
     this.sections.settings = el("div", { className: "psettings" });
     const settings = el("section", { className: "psec" },
-      el("h3", {}, "Shared settings"),
+      cardHead("Shared settings"),
       el("p", { className: "help" }, "Applied to every part in the plan. A part's own size settings still win."),
       this.sections.settings);
     this.side.append(desk, blocks, paint, parts, settings, out);
