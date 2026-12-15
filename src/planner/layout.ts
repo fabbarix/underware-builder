@@ -36,10 +36,11 @@ export interface Setting { name: string; label: string; initial: Value; min?: nu
 /** Channel settings applied to every part that has them (a part's own value wins). */
 export const CHANNEL_SETTINGS: Setting[] = [
   { name: "Channel_Total_Height", label: "Channel height (mm)", initial: 22, min: 10, max: 72, step: 6, help: "The Gridfinity feet add 4.75 mm on top. Parts with their own height settings (bridges, height and width changes) keep those." },
+  { name: "Empty_Cells_Between_Feet", label: "Empty cells between feet", initial: 1, min: 0, max: 5, step: 1, help: "1 puts a Gridfinity foot on every other cell; 0 on every cell." },
   { name: "Number_of_Cord_Cutouts", label: "Cord cutouts per part", initial: 0, min: 0, max: 20, step: 1 },
   { name: "Cord_Side_Cutouts", label: "Cutout side", initial: "Both Sides", options: ["Left Side", "Right Side", "Both Sides", "None", "Left Side Top", "Right Side Top"] },
   { name: "Cord_Cutout_Width", label: "Cutout width (mm)", initial: 12, min: 4, max: 30, step: 1 },
-  { name: "Distance_Between_Cutouts", label: "Cutout spacing (mm)", initial: 28, min: 10, max: 200, step: 1 },
+  { name: "Distance_Between_Cutouts", label: "Cutout spacing (mm)", initial: 42, min: 10, max: 200, step: 1 },
   { name: "Decorative", label: "Decorative profile", initial: false },
   { name: "Global_Color", label: "Preview colour", initial: "SlateBlue" },
 ];
@@ -118,10 +119,6 @@ const jog = (pre: string): Kind => ({
 
 export const KINDS: Record<string, Kind> = {
   I_channel: straight("Channel_Length_Units"),
-  I_channel_hok: straight("Channel_Length_Units"),
-  I_channel_leaf: straight("Channel_Length_Units"),
-  I_channel_tex: straight("Channel_Length_Units"),
-  I_channel_wood: straight("Channel_Length_Units"),
   I_bridge_channel: straight("Channel_Length_Units"),
   I_height_change_channel: straight("Channel_Length_Units"),
   I_width_change_channel: {

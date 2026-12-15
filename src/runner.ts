@@ -153,18 +153,34 @@ async function handle(req: WorkerRequest, post: Post) {
 
   const out = `/out.${req.format === "3mf" ? "3mf" : "stl"}`;
   const defs = req.defines.flatMap((d) => ["-D", d]);
-  const code = run(inst, [
-    "/input.scad",
-    "--backend", "Manifold",
-    "--export-format", req.format,
-    ...defs,
-    "-o", out,
-  ]);
-  if (code !== 0) throw new Error(`Render failed (exit ${code}).\n${lastError(log)}`);
-  const data = inst.FS.readFile(out);
-  const buf = data.slice().buffer as ArrayBuffer;
-  post({ id: req.id, type: "rendered", format: req.format, data: buf, seconds: (performance.now() - t0) / 1000 }, [buf]);
+  // Gridfinity parts: work out the channel walls in a first, shallow pass (see
+  // lib/gridfinity_underware.scad), then build the part from them.
+  if (usesGridfinityFeet(src)) {
+    const walls = run(inst, ["/input.scad", "--backend", "Manifold", "--export-format", "dxf", ...defs, "-D", "GF_Walls_Only=true", "-o", "/walls.dxf"]);
+    if (walls === 0) {
+      const dxf = inst.FS.readFile("/walls.dxf");
+      const second = await newInstance(req.id, log, post);
+      second.FS.writeFile("/input.scad", src);
+      second.FS.writeFile("/walls.dxf", dxf);
+      return finish(second, defs.concat(["-D", 'GF_Walls_File="/walls.dxf"']));
+    }
+    post({ id: req.id, type: "log", stream: "err", line: "Could not pre-compute the channel walls; rendering in one pass." });
+    return finish(await newInstance(req.id, log, post), defs);
+  }
+  return finish(inst, defs);
+
+  function finish(inst: OpenSCADInstance, defs: string[]) {
+    if (req.type !== "render") return;
+    inst.FS.writeFile("/input.scad", src);
+    const code = run(inst, ["/input.scad", "--backend", "Manifold", "--export-format", req.format, ...defs, "-o", out]);
+    if (code !== 0) throw new Error(`Render failed (exit ${code}).\n${lastError(log)}`);
+    const data = inst.FS.readFile(out);
+    const buf = data.slice().buffer as ArrayBuffer;
+    post({ id: req.id, type: "rendered", format: req.format, data: buf, seconds: (performance.now() - t0) / 1000 }, [buf]);
+  }
 }
+
+const usesGridfinityFeet = (src: Uint8Array) => new TextDecoder().decode(src).includes("gf_underware(");
 
 /** Runs one request; replies (logs, result or error) go to `reply`. */
 export async function runRequest(req: WorkerRequest, post: Post) {
