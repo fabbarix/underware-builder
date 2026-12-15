@@ -321,6 +321,11 @@ export class Planner {
         const cb = el("input", { type: "checkbox", checked: Boolean(cur) });
         cb.onchange = () => set(cb.checked);
         return el("label", { className: "pfield check" }, cb, el("span", {}, s.label));
+      } else if (s.choices) {
+        const sel = el("select");
+        for (const [v, label] of s.choices) sel.append(el("option", { value: String(v), selected: v === cur }, label));
+        sel.onchange = () => set(Number(sel.value));
+        input = sel;
       } else if (s.options) {
         const sel = el("select");
         for (const o of s.options) sel.append(el("option", { value: o, selected: o === cur }, o));

@@ -61,21 +61,22 @@ reports time, size and any OpenSCAD errors. Pass part ids to test a subset,
 `--format=3mf` to test 3MF, `--timeout=<s>` per part, `--out=<dir>` to keep
 the rendered files.
 
-## Gridfinity adaptation
+## Gridfinity parts
 
-The Monokini parts in `models/` were written for openGrid (28 mm) with snap
-grips. Here each one uses `Grid_Size = 42`, stubs out its grip modules, and wraps
-its geometry in `gf_underware()` from `lib/gridfinity_underware.scad`, which adds
-plain Gridfinity bin feet (no magnets) on the cells the channel covers. By
-default there is one empty cell between feet (`Empty_Cells_Between_Feet`). The
-feet are built up from the channel walls, stepping in at about 45 degrees, so they
-print without support and leave the channel open for cables.
+The channels are being rebuilt one by one as native Gridfinity parts in plain
+OpenSCAD (no BOSL2), so they render in well under a second.
 
-The web app renders these parts in two passes: the first exports the channel
-walls as DXF (`GF_Walls_Only`), the second builds the feet from that file
-(`GF_Walls_File`). Doing both in one run nests too deep for a browser worker's
-stack and evaluates the part several times. Desktop OpenSCAD can still open the
-files directly; it just does it in one (slower) pass.
+`models/I_channel.scad` is the straight channel. Its settings are the length in
+Gridfinity units (42 mm), the height in Gridfinity height units (7 mm, measured
+from the baseplate down) and the clip flare. The clips on top of the walls
+follow the baseplate socket like the edge of a bin foot, one pair on every other
+cell. With a flare of 0.5 to 5 degrees, two vertical slits cut the wall under
+each clip free and that piece leans out, so the clip springs against the socket
+wall on its own.
+
+`lib/gridfinity_underware.scad` (feet added to the old Monokini parts, rendered
+in two passes by the web app) is kept for parts not yet rebuilt; no part in
+`models/` uses it now.
 
 The baseplate is Gridfinity Extended's (`combined/gridfinity_baseplate.scad`,
 pinned in `scripts/setup.mjs`), screwed to the desk through its centre holes and
@@ -114,20 +115,16 @@ render smoke test without deploying. One-time setup: in the repository's
   a worker's limit, so on some machines a render fails with "Maximum call
   stack size exceeded". The app then re-runs that job on the page itself,
   which has more room but freezes the UI while it renders.
-- **I channel, Hands on Katie texture** expects a `default.png` texture and
-  OpenSCAD's experimental `surface()` function; without both it renders
-  without the texture (OpenSCAD warns "Ignoring unknown function 'surface'").
 - **Text labels** use the bundled Liberation fonts; the font names in the
   dropdown (Raleway, Noto, …) fall back to Liberation Sans.
-- The parts are the **openGrid** Monokini profile (28 mm grid). Gridfinity
-  constants are in `gridfinity_constants.scad` in the project but not yet used.
 
 ## Licences
 
 - App code: MIT (see LICENSE). The OpenSCAD engine is not committed; `npm run setup`
   downloads it, and it stays under its own GPL-2.0 licence when you deploy it.
-- Monokini parts: Pedro Leite, inspired by Underware 2.0 by Hands on Katie
-  and BlackjackDuck. CC BY-NC-SA 4.0.
+- Rebuilt Gridfinity parts (`models/I_channel.scad`): MIT, written from scratch for
+  this project, inspired by Underware 2.0 (Hands on Katie, BlackjackDuck) and
+  Monokini (Pedro Leite, CC BY-NC-SA 4.0), whose code they don't use.
 - BOSL2: BSD-2-Clause. Liberation fonts: SIL OFL 1.1.
 - Baseplate: Gridfinity Extended by ostat, GPL-3.0. Not committed; `npm run setup`
   downloads it.
