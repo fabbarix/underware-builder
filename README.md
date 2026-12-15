@@ -69,8 +69,10 @@ OpenSCAD (no BOSL2), so they render in well under a second.
 `models/I_channel.scad` is the straight channel. Its settings are the length in
 Gridfinity units (42 mm), the height in Gridfinity height units (7 mm, measured
 from the baseplate down) and the clip flare. The clips on top of the walls
-follow the baseplate socket like the edge of a bin foot, one pair on every other
-cell. With a flare of 0.5 to 5 degrees, two vertical slits cut the wall under
+follow the baseplate socket like the edge of a bin foot. There is a pair on the
+first and last cell and on every other cell in between (one empty cell between
+clips; an even length puts clips on the last two cells, and 1 or 2 units get a
+pair on every cell). With a flare of 0.5 to 5 degrees, two vertical slits cut the wall under
 each clip free and that piece leans out, so the clip springs against the socket
 wall on its own.
 

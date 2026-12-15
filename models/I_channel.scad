@@ -27,7 +27,6 @@ bottom_chamfer = 1.5;
 clip_len = 18;       // along the channel
 clip_t = 1.5;        // thickness of the clip tab
 clip_fit = 0.1;      // gap between clip and socket wall when straight
-clip_every = 2;      // a clip pair on every other cell
 slit_w = 0.8;
 slit_gap = 1;        // wall left on each side of the clip inside the slits
 
@@ -81,7 +80,10 @@ module along_y(y, l) {
   translate([0, y, 0]) rotate([90, 0, 0]) linear_extrude(l, center = true) children();
 }
 
-clip_cells = [for (i = [0 : L - 1]) if (i % clip_every == 0) (i - (L - 1) / 2) * pitch];
+// Clip pairs on the first and last cell, and on every other cell from the start
+// in between (one empty cell between clips). With an even length the last two
+// cells both get clips; 1 or 2 units have a clip on every cell.
+clip_cells = [for (i = [0 : L - 1]) if (i % 2 == 0 || i == L - 1) (i - (L - 1) / 2) * pitch];
 
 module channel() {
   difference() {
