@@ -296,13 +296,23 @@ export function bomOf(l: Layout, files: Record<string, string>, labels: Record<s
     else map.set(line.key, { ...line, qty: 1 });
   };
   let screws = 0;
-  for (const t of tilesOf(l)) {
+  const tiles = tilesOf(l);
+  for (const t of tiles) {
     const defines = tileDefines(t, l);
     const shape = t.mask.length ? ` (${t.count} cells)` : "";
     add({ key: `plate|${defines.join("|")}`, kind: "plate", label: `Baseplate ${t.cols} × ${t.rows}${shape}`, file: "gridfinity_baseplate.scad", defines,
       filename: `baseplate_${t.cols}x${t.rows}${t.mask.length ? `_${t.mask.join("-")}` : ""}` });
     const plate = globalsOf(l).plate;
     screws += (plate.Center_Screw_Enabled ?? true) ? t.count : 0;
+  }
+  // Clips that join neighbouring tiles: one per cell edge along each seam.
+  const plate = globalsOf(l).plate;
+  const seams = seamCount(l, tiles);
+  if ((plate.Connector_Clip_Enabled ?? true) && seams > 0) {
+    const defines = ["Connector_Only=true", "Connector_Clip_Enabled=true",
+      ...PLATE_SETTINGS.filter((s) => s.name.startsWith("Connector_Clip_") && s.name !== "Connector_Clip_Enabled").map((s) => `${s.name}=${scadLiteral(plate[s.name] ?? s.initial)}`)];
+    map.set("clips", { key: "clips", kind: "plate", label: `Tile clips: print ${seams} (the file holds one of each clip style: print the straight-wall one, the third, for the seams)`,
+      file: "gridfinity_baseplate.scad", defines, qty: 1, filename: `tile_clips_print_${seams}` });
   }
   for (const it of l.items) {
     const defines = itemDefines(it, l, params[it.part]);
@@ -311,6 +321,24 @@ export function bomOf(l: Layout, files: Record<string, string>, labels: Record<s
       file: files[it.part] ?? "", defines, filename: `${it.part}_${size || "default"}` });
   }
   return { lines: [...map.values()], screws };
+}
+
+/** Painted cell edges shared by two different tiles. */
+export function seamCount(l: Layout, tiles = tilesOf(l)) {
+  const painted = new Set(l.cells);
+  const owner = new Map<string, string>();
+  for (const t of tiles)
+    for (let c = t.c0; c < t.c0 + t.cols; c++)
+      for (let r = t.r0; r < t.r0 + t.rows; r++) if (painted.has(cellKey(c, r))) owner.set(cellKey(c, r), t.id);
+  let n = 0;
+  for (const [k, id] of owner) {
+    const [c, r] = k.split(",").map(Number);
+    for (const nk of [cellKey(c + 1, r), cellKey(c, r + 1)]) {
+      const o = owner.get(nk);
+      if (o && o !== id) n++;
+    }
+  }
+  return n;
 }
 
 // ------------------------------------------------------------------ persistence

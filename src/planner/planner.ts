@@ -426,7 +426,7 @@ export class Planner {
       return;
     }
     const table = el("table", { className: "bom" });
-    for (const line of lines) table.append(el("tr", {}, el("td", { className: "qty" }, `${line.qty}×`), el("td", {}, line.label)));
+    for (const line of lines) table.append(el("tr", {}, el("td", { className: "qty" }, line.key === "clips" ? "" : `${line.qty}×`), el("td", {}, line.label)));
     const cells = this.layout.cells.length;
     host.append(table, el("p", { className: "help" }, `${cells} cells (${((cells * PITCH * PITCH) / 1e6).toFixed(2)} m²), ${screws} screws to fix the plates.`));
   }
@@ -816,9 +816,9 @@ export class Planner {
       for (const [i, line] of lines.entries()) {
         this.flash(`Rendering ${i + 1} of ${lines.length}: ${line.label}…`, "busy");
         const res = await this.deps.engine.render(line.file, "binstl", line.defines);
-        const name = `${line.kind === "plate" ? "baseplates" : "channels"}/${line.filename.replace(/[^A-Za-z0-9_.-]+/g, "_")}_x${line.qty}.stl`;
+        const name = `${line.kind === "plate" ? "baseplates" : "channels"}/${line.filename.replace(/[^A-Za-z0-9_.-]+/g, "_")}${line.key === "clips" ? "" : `_x${line.qty}`}.stl`;
         files[name] = new Uint8Array(res.data);
-        bom.push(`${line.qty} x ${line.label}  ->  ${name}`);
+        bom.push(`${line.key === "clips" ? "" : `${line.qty} x `}${line.label}  ->  ${name}`);
       }
       const { screws } = bomOf(this.layout, this.files, this.labels, this.params);
       bom.push("", `${screws} screws (countersunk, about 4 mm) to fix the baseplates under the desk.`);
