@@ -24,7 +24,7 @@ end_gap = 0.25;      // per end, so channels butt together on the grid
 wall = 2;
 floor_t = 2;
 bottom_chamfer = 1.5;
-clip_len = 18;       // along the channel
+clip_len = 32;       // along the channel: most of the socket's straight side (34 mm between its rounded corners)
 clip_t = 1.5;        // thickness of the clip tab
 clip_fit = 0.1;      // gap between clip and socket wall when straight
 slit_w = 0.8;
@@ -67,11 +67,11 @@ module clip_profile() {
 
 // Wall piece cut free by the slits, with its clip, leaning out by Clip_Flare
 // about the bottom of the slits.
-module flap_profile() {
+module flap_profile(clip = false) {
   z0 = H - slit_depth;
   translate([wi, z0]) rotate(-Clip_Flare) translate([-wi, -z0]) {
-    translate([wi, z0 - 0.5]) square([wall, slit_depth + 0.5]);
-    clip_profile();
+    if (clip) clip_profile();
+    else translate([wi, z0 - 0.5]) square([wall, slit_depth + 0.5]);
   }
 }
 
@@ -96,8 +96,10 @@ module channel() {
   }
   for (y = clip_cells, s = [-1, 1])
     mirror([s < 0 ? 1 : 0, 0, 0])
-      if (Clip_Flare > 0) along_y(y, flap_len) flap_profile();
-      else along_y(y, clip_len) clip_profile();
+      if (Clip_Flare > 0) {
+        along_y(y, flap_len) flap_profile();
+        along_y(y, clip_len) flap_profile(clip = true);
+      } else along_y(y, clip_len) clip_profile();
 }
 
 channel();
