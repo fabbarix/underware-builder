@@ -35,7 +35,7 @@ export interface Setting { name: string; label: string; initial: Value; min?: nu
 
 /** Channel settings applied to every part that has them (a part's own value wins). */
 export const CHANNEL_SETTINGS: Setting[] = [
-  { name: "Height_Units", label: "Channel height", initial: 3, choices: Array.from({ length: 9 }, (_, i) => [i + 2, `${i + 2} units (${(i + 2) * 7} mm)`] as [number, string]),
+  { name: "Height_Units", label: "Channel height", initial: 6, choices: Array.from({ length: 9 }, (_, i) => [i + 2, `${i + 2} units (${(i + 2) * 7} mm)`] as [number, string]),
     help: "Gridfinity height units of 7 mm, measured from the baseplate down. The clips sit inside the baseplate." },
   { name: "Clip_Flare", label: "Clip flare (degrees)", initial: 0, choices: Array.from({ length: 11 }, (_, i) => [i / 2, i ? `${i / 2}°` : "0° (straight)"] as [number, string]),
     help: "How far the clips lean out to grip the baseplate. Above 0, slits free the wall under each clip so it springs on its own." },

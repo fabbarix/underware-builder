@@ -1,5 +1,6 @@
 // Desk planner: set the desk size, draw blockings (legs, crossbars), paint the
 // Gridfinity cells that get baseplates, then drop channels onto them.
+import { ILLUSTRATIONS, illustrationBox } from "../illustrations";
 import { deflateSync, inflateSync, strFromU8, strToU8, zipSync } from "fflate";
 import type { Engine } from "../engine";
 import type { Value } from "../params";
@@ -339,6 +340,12 @@ export class Planner {
         const inp = el("input", { type: "text", value: String(cur) });
         inp.onchange = () => set(inp.value);
         input = inp;
+      }
+      const ill = ILLUSTRATIONS[s.name];
+      if (ill) {
+        const { box, update } = illustrationBox(s.name, cur, s.help);
+        input.addEventListener("change", () => update(Number((input as HTMLSelectElement).value)));
+        return el("div", { className: "pfield" }, el("span", {}, s.label), el("div", { className: "illus-row" }, input, box));
       }
       const f = el("label", { className: "pfield" }, el("span", {}, s.label), input);
       if (s.help) f.append(el("span", { className: "help" }, s.help));

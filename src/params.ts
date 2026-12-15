@@ -1,4 +1,5 @@
 import type { ScadParameter } from "./protocol";
+import { ILLUSTRATIONS, illustrationBox } from "./illustrations";
 
 export type Value = number | string | boolean | number[];
 
@@ -80,9 +81,11 @@ function field(
   row.appendChild(head);
 
   const markChanged = () => row.classList.toggle("changed", !sameValue(values[p.name], p.initial as Value));
+  let redraw = () => {};
   const set = (v: Value) => {
     values[p.name] = v;
     markChanged();
+    redraw();
     onChange(p.name, v);
   };
 
@@ -152,6 +155,7 @@ function field(
     }
     num.onchange = () => {
       if (num.value === "" || Number.isNaN(Number(num.value))) return sync();
+      if (range) range.value = num.value;
       set(Number(num.value));
     };
     wrap.appendChild(num);
@@ -170,8 +174,22 @@ function field(
     control = txt;
   }
 
-  row.appendChild(control);
-  if (p.caption) {
+  const ill = ILLUSTRATIONS[p.name];
+  if (ill) {
+    // A live drawing on the right replaces the text help, which pops over on hover.
+    const { box, update } = illustrationBox(p.name, values[p.name], p.caption);
+    redraw = () => update(values[p.name]);
+    control.addEventListener("input", (e) => {
+      const t = e.target as HTMLInputElement;
+      if (t.type === "range" || t.type === "number") update(Number(t.value));
+    });
+    const line = document.createElement("div");
+    line.className = "illus-row";
+    line.append(control, box);
+    row.appendChild(line);
+    row.classList.add("has-illus");
+  } else row.appendChild(control);
+  if (p.caption && !ill) {
     const help = document.createElement("div");
     help.className = "help";
     help.textContent = p.caption;
@@ -183,6 +201,7 @@ function field(
   };
   const fullSync = () => {
     sync();
+    redraw();
     markChanged();
   };
   syncers.push(fullSync);

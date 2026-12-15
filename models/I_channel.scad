@@ -11,9 +11,9 @@
 // Length in Gridfinity units (42 mm each)
 Length_Units = 3; // [1:1:12]
 // Height below the baseplate in Gridfinity height units (7 mm each)
-Height_Units = 3; // [2:2 units = 14 mm, 3:3 units = 21 mm, 4:4 units = 28 mm, 5:5 units = 35 mm, 6:6 units = 42 mm, 7:7 units = 49 mm, 8:8 units = 56 mm, 9:9 units = 63 mm, 10:10 units = 70 mm]
+Height_Units = 6; // [2:2 units = 14 mm, 3:3 units = 21 mm, 4:4 units = 28 mm, 5:5 units = 35 mm, 6:6 units = 42 mm, 7:7 units = 49 mm, 8:8 units = 56 mm, 9:9 units = 63 mm, 10:10 units = 70 mm]
 
-// Outward lean of the clips in degrees. 0 = straight clips, no slits
+// Outward lean of the clips in degrees. 0 = straight clips, no slits.
 Clip_Flare = 0; // [0:0.5:5]
 
 /*[Hidden]*/
