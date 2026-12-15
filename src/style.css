@@ -248,7 +248,7 @@ main[hidden] { display: none; }
 .marks .screw { fill: #fff; stroke: #4b5260; stroke-width: calc(0.9px * var(--u, 1)); }
 .marks .screw-x, .legend-icon .screw-x { stroke: #4b5260; stroke-width: calc(0.7px * var(--u, 1)); }
 .joiner rect, .joiner path, .joiner circle { stroke-width: calc(0.8px * var(--u, 1)); }
-.joiner.clip > * { fill: #f2a93b; stroke: #8a5a10; }
+.joiner.biscuit > * { fill: #f2a93b; stroke: #8a5a10; }
 .joiner.butterfly > * { fill: #2fa58a; stroke: #155c4b; }
 .joiner.peg > * { fill: #e2574c; stroke: #7d231c; }
 .legend-icon { width: 18px; height: 18px; vertical-align: -4px; margin-right: 6px; overflow: visible; }

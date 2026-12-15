@@ -8,7 +8,7 @@ import { Desk3D } from "./view3d";
 import type { Value } from "../params";
 import type { CatalogPart } from "../protocol";
 import {
-  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, itemCells, newLayout,
+  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, itemCells, newLayout,
   parseLayout, placeable, tilesOf, uid, type Block, type Item, type Layout, type Setting,
 } from "./layout";
 
@@ -382,7 +382,7 @@ export class Planner {
     host.append(el("h4", {}, "Baseplate"));
     const joiner = joinerOf(this.layout);
     for (const s of PLATE_SETTINGS) {
-      if (s.when && s.when !== joiner) continue;
+      if (s.when && !s.when.includes(joiner)) continue;
       const cur = s.name === "Joiner" ? { ...g.plate, Joiner: joiner } : g.plate;
       host.append(field(s, s.name === "Joiner" ? new Proxy(cur, { set: (_t, k, v) => { g.plate[k as string] = v; delete g.plate.Connector_Clip_Enabled; return true; }, deleteProperty: (_t, k) => { delete g.plate[k as string]; delete g.plate.Connector_Clip_Enabled; return true; } }) : cur));
     }
@@ -776,14 +776,19 @@ export class Planner {
       L.append(svg("path", { d: `M${x - 1.5} ${y}h3M${x} ${y - 1.5}v3`, class: "screw-x" }));
     }
     const joiner = joinerOf(this.layout);
-    if (joiner !== "none")
+    if (joiner === "peg" || joiner === "biscuit")
+      for (const pg of jointsOf(this.layout)) {
+        // drawn across the seam (x), as seen from below
+        const grp = svg("g", { transform: `translate(${pg.x} ${pg.y})${pg.dir === "h" ? " rotate(90)" : ""}`, class: `joiner ${joiner}` });
+        grp.append(joiner === "peg" ? svg("rect", { x: -4.5, y: -1.3, width: 9, height: 2.6, rx: 1.3 }) : svg("rect", { x: -5.7, y: -1.6, width: 11.4, height: 3.2, rx: 1.6 }));
+        L.append(grp);
+      }
+    else if (joiner !== "none")
       for (const sm of seamsOf(this.layout)) {
         // midpoint of the shared cell edge; shapes are drawn across a vertical seam, then turned
         const x = g.ox + (sm.c + (sm.dir === "v" ? 1 : 0.5)) * PITCH, y = g.oy + (sm.r + (sm.dir === "h" ? 1 : 0.5)) * PITCH;
         const grp = svg("g", { transform: `translate(${x} ${y})${sm.dir === "h" ? " rotate(90)" : ""}`, class: `joiner ${joiner}` });
-        if (joiner === "clip") grp.append(svg("rect", { x: -5, y: -2.2, width: 10, height: 4.4, rx: 1 }));
-        else if (joiner === "butterfly") grp.append(svg("path", { d: "M-5 -4 L0 -1.4 L5 -4 L5 4 L0 1.4 L-5 4 Z" }));
-        else grp.append(svg("circle", { cx: 0, cy: 0, r: 2.4 }));
+        grp.append(svg("path", { d: "M-5 -4 L0 -1.4 L5 -4 L5 4 L0 1.4 L-5 4 Z" }));
         L.append(grp);
       }
     this.renderLegend(joiner);
@@ -801,9 +806,9 @@ export class Planner {
       g2.append(svg("circle", { cx: 0, cy: 0, r: 3.2, class: "screw" }), svg("path", { d: "M-2 0h4M0 -2v4", class: "screw-x" }));
       items.push(el("span", {}, icon("", g2), "Screw hole"));
     }
-    if (joiner !== "none" && seamsOf(this.layout).length) {
-      const shape = joiner === "clip" ? svg("rect", { x: -5, y: -2.2, width: 10, height: 4.4, rx: 1 })
-        : joiner === "butterfly" ? svg("path", { d: "M-5 -4 L0 -1.4 L5 -4 L5 4 L0 1.4 L-5 4 Z" }) : svg("circle", { cx: 0, cy: 0, r: 2.8 });
+    if (joiner === "peg" || joiner === "biscuit" ? jointsOf(this.layout).length : joiner !== "none" && seamsOf(this.layout).length) {
+      const shape = joiner === "biscuit" ? svg("rect", { x: -5.7, y: -1.8, width: 11.4, height: 3.6, rx: 1.8 })
+        : joiner === "butterfly" ? svg("path", { d: "M-5 -4 L0 -1.4 L5 -4 L5 4 L0 1.4 L-5 4 Z" }) : svg("rect", { x: -5, y: -1.5, width: 10, height: 3, rx: 1.5 });
       items.push(el("span", {}, icon(`joiner ${joiner}`, shape), JOINER_LABELS[joiner]));
     }
     this.legend.replaceChildren(...items);

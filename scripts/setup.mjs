@@ -139,6 +139,8 @@ function setupGridfinityBaseplate() {
   gfe = gfe.replace(clips, "  if(Connector_Clip_Enabled) {\n    if(!Clip_Seam_Only) ClipConnector(")
     .replace("    translate([0,15,0])\n    ClipConnector(", "    if(!Clip_Seam_Only) translate([0,15,0])\n    ClipConnector(")
     .replace("    translate([0,30,0])\n    ClipConnector(", "    translate([0, Clip_Seam_Only ? 0 : 30, 0])\n    ClipConnector(");
+  if (gfe.split("if(Connector_Only)\n{\n").length !== 2) throw new Error("Gridfinity Extended baseplate: Connector_Only block not found, update the peg patch");
+  gfe = gfe.replace("if(Connector_Only)\n{\n", "if(Connector_Only)\n{\n  if(Uw_Joint_Only && Uw_Joint == \"peg\") uw_peg();\n  if(Uw_Joint_Only && Uw_Joint == \"biscuit\") uw_biscuit();\n");
   gfe = gfe.replace(loop, "  uw_intersection_screws()\n" + loop) + readFileSync(path.join(ROOT, "scripts", "baseplate_screws.scad"), "utf8");
   writeFileSync(path.join(PUBLIC, "models", "gridfinity_baseplate.scad"), gfe);
   log(`Gridfinity Extended baseplate ${GFE_COMMIT.slice(0, 10)}`);

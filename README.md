@@ -84,9 +84,12 @@ The baseplate is Gridfinity Extended's (`combined/gridfinity_baseplate.scad`,
 pinned in `scripts/setup.mjs`). Setup patches the copy it serves (the patch is
 `scripts/baseplate_screws.scad`, under the baseplate's GPL-3.0):
 `Intersection_Screws_Enabled` adds countersunk screw holes where four cells meet,
-so no cell is used up by a screw, and `Clip_Seam_Only` makes `Connector_Only`
-print just the straight-wall clip used on tile seams. Tiles are joined with flat
-dowel clips, butterfly keys or round filament pegs (the planner's Tile joiners).
+so no cell is used up by a screw. `Uw_Joint` cuts matching slots where tiles meet:
+`"biscuit"` is a flat woodworking-style biscuit that slots into a pocket in the
+side face of both tiles, `"peg"` is a printed round peg in matching holes, and
+Gridfinity Extended's own butterfly key sits in its bottom indent.
+`Uw_Joint_Only` with `Connector_Only` prints just the chosen biscuit or peg
+(`Uw_Joint_Clearance` sets the fit). The planner's Tile joiner picks one.
 
 ## Adding or updating parts
 

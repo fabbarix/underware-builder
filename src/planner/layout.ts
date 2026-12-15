@@ -31,7 +31,7 @@ export const newLayout = (): Layout => ({
 
 // ------------------------------------------------------------------ shared settings
 
-export interface Setting { name: string; label: string; initial: Value; min?: number; max?: number; step?: number; options?: string[]; choices?: [Value, string][]; help?: string; /** only shown for this tile joiner */ when?: Joiner }
+export interface Setting { name: string; label: string; initial: Value; min?: number; max?: number; step?: number; options?: string[]; choices?: [Value, string][]; help?: string; /** only shown for this tile joiner */ when?: Joiner[] }
 
 /** Channel settings applied to every part that has them (a part's own value wins). */
 export const CHANNEL_SETTINGS: Setting[] = [
@@ -46,11 +46,10 @@ export const PLATE_SETTINGS: Setting[] = [
   { name: "Screws", label: "Screw holes", initial: "between",
     choices: [["between", "Where cells meet"], ["centre", "In each cell's centre"], ["none", "None"]],
     help: "Where the baseplate is screwed to the desk. Where cells meet keeps every cell free: a countersunk hole at each point where four cells meet (a plate one cell wide gets one in each wall between cells instead). In each cell's centre adds a floor with a screw boss to every cell." },
-  { name: "Joiner", label: "Tile joiners", initial: "clip",
-    choices: [["clip", "Flat dowel clips"], ["butterfly", "Butterfly keys"], ["peg", "Round pegs (filament)"], ["none", "None"]],
-    help: "What joins neighbouring baseplate tiles at their seams: printed flat dowel clips, printed butterfly keys set into the underside, or short pieces of 1.75 mm filament as round pegs." },
-  { name: "Connector_Clip_Size", label: "Clip size (mm)", initial: 10, min: 4, max: 20, step: 0.5, when: "clip" },
-  { name: "Connector_Clip_Tolerance", label: "Clip tolerance (mm)", initial: 0.1, min: 0, max: 0.5, step: 0.05, help: "Raise it if the clips are too tight on your printer.", when: "clip" },
+  { name: "Joiner", label: "Tile joiners", initial: "biscuit",
+    choices: [["biscuit", "Biscuits"], ["butterfly", "Butterfly keys"], ["peg", "Round pegs"], ["none", "None"]],
+    help: "What joins neighbouring baseplate tiles at their seams, all printed: flat biscuits that slot into the side faces of both tiles (as in woodworking), butterfly keys set into the back of the plates, or round pegs. Biscuits and pegs sit where an inner wall meets the seam, where the frame is thickest." },
+  { name: "Uw_Joint_Clearance", label: "Joiner fit (mm)", initial: 0.15, min: 0, max: 0.4, step: 0.05, help: "Gap on each side between a biscuit or peg and its slot. Raise it if they are too tight on your printer.", when: ["biscuit", "peg"] },
 ];
 
 export interface BedPreset { label: string; w: number; d: number }
@@ -65,13 +64,13 @@ export const BED_PRESETS: BedPreset[] = [
   { label: "Voron 2.4 (350)", w: 350, d: 350 },
 ];
 
-export type Joiner = "clip" | "butterfly" | "peg" | "none";
-export const JOINER_LABELS: Record<Joiner, string> = { clip: "Flat dowel clip", butterfly: "Butterfly key", peg: "Round peg", none: "" };
+export type Joiner = "biscuit" | "butterfly" | "peg" | "none";
+export const JOINER_LABELS: Record<Joiner, string> = { biscuit: "Biscuit", butterfly: "Butterfly key", peg: "Round peg", none: "" };
 /** The tile joiner in use (older plans stored Connector_Clip_Enabled). */
 export function joinerOf(l: Layout): Joiner {
   const p = globalsOf(l).plate;
-  if (typeof p.Joiner === "string") return p.Joiner as Joiner;
-  return p.Connector_Clip_Enabled === false ? "none" : "clip";
+  if (p.Joiner === "butterfly" || p.Joiner === "peg" || p.Joiner === "none" || p.Joiner === "biscuit") return p.Joiner;
+  return p.Connector_Clip_Enabled === false ? "none" : "biscuit"; // older plans: flat clips, now biscuits
 }
 
 export type ScrewMode = "between" | "centre" | "none";
@@ -251,11 +250,12 @@ function tileIn(painted: Set<string>, tc0: number, tr0: number, tw: number, th: 
 export function tileDefines(t: Tile, l: Layout) {
   const plate = globalsOf(l).plate;
   const d = [`Width=[${t.cols},0]`, `Depth=[${t.rows},0]`];
-  for (const s of PLATE_SETTINGS) if (s.name !== "Joiner" && s.name !== "Screws" && (!s.when || s.when === joinerOf(l))) d.push(`${s.name}=${scadLiteral(plate[s.name] ?? s.initial)}`);
+  for (const s of PLATE_SETTINGS) if (s.name !== "Joiner" && s.name !== "Screws" && (!s.when || s.when.includes(joinerOf(l)))) d.push(`${s.name}=${scadLiteral(plate[s.name] ?? s.initial)}`);
   const sc = screwModeOf(l);
   d.push(`Intersection_Screws_Enabled=${sc === "between"}`, `Center_Screw_Enabled=${sc === "centre"}`, "Corner_Screw_Enabled=false");
   const j = joinerOf(l);
-  d.push(`Connector_Clip_Enabled=${j === "clip"}`, `Connector_Butterfly_Enabled=${j === "butterfly"}`, `Connector_Filament_Enabled=${j === "peg"}`);
+  d.push("Connector_Clip_Enabled=false", `Connector_Butterfly_Enabled=${j === "butterfly"}`, "Connector_Filament_Enabled=false",
+    `Uw_Joint=${scadLiteral(j === "biscuit" || j === "peg" ? j : "none")}`);
   if (t.mask.length) {
     d.push("Custom_Grid_Enabled=true");
     for (let i = 0; i < 7; i++) {
@@ -300,16 +300,15 @@ export function bomOf(l: Layout, files: Record<string, string>, labels: Record<s
   const plate = globalsOf(l).plate;
   const seams = seamsOf(l, tiles).length;
   const joiner = joinerOf(l);
-  if (seams > 0 && joiner === "clip") {
-    const defines = ["Connector_Only=true", "Connector_Clip_Enabled=true", "Clip_Seam_Only=true",
-      ...PLATE_SETTINGS.filter((s) => s.when === "clip").map((s) => `${s.name}=${scadLiteral(plate[s.name] ?? s.initial)}`)];
-    map.set("joiners", { key: "joiners", kind: "plate", label: "Flat dowel clips",
-      file: "gridfinity_baseplate.scad", defines, qty: seams, filename: "tile_clips", printOne: true });
+  const joints = joiner === "biscuit" || joiner === "peg" ? jointsOf(l, tiles).length : 0;
+  if (joints > 0) {
+    const clear = plate.Uw_Joint_Clearance ?? 0.15;
+    map.set("joiners", { key: "joiners", kind: "plate", label: joiner === "biscuit" ? "Biscuits" : "Round pegs", file: "gridfinity_baseplate.scad",
+      defines: ["Connector_Only=true", "Connector_Clip_Enabled=false", `Uw_Joint=${scadLiteral(joiner)}`, "Uw_Joint_Only=true", `Uw_Joint_Clearance=${scadLiteral(clear)}`],
+      qty: joints, filename: joiner === "biscuit" ? "biscuit" : "round_peg", printOne: true });
   } else if (seams > 0 && joiner === "butterfly") {
     map.set("joiners", { key: "joiners", kind: "plate", label: "Butterfly keys", file: "gridfinity_baseplate.scad",
       defines: ["Connector_Only=true", "Connector_Clip_Enabled=false", "Connector_Butterfly_Enabled=true"], qty: seams, filename: "butterfly_key", printOne: true });
-  } else if (seams > 0 && joiner === "peg") {
-    map.set("joiners", { key: "joiners", kind: "plate", label: "Round pegs: 1.75 mm filament cut to 8 mm (nothing to print)", file: "", defines: [], qty: seams, filename: "" });
   }
   for (const it of l.items) {
     const defines = itemDefines(it, l, params[it.part]);
@@ -333,6 +332,28 @@ export function seamsOf(l: Layout, tiles = tilesOf(l)): { c: number; r: number; 
     const right = owner.get(cellKey(c + 1, r)), below = owner.get(cellKey(c, r + 1));
     if (right && right !== id) out.push({ c, r, dir: "v" });
     if (below && below !== id) out.push({ c, r, dir: "h" });
+  }
+  return out;
+}
+/** Biscuits and round pegs: where an inner wall of both tiles meets the seam, i.e. between two seam edges in a row whose cells
+ *  pair up in the same two tiles. Plan mm, with the seam's direction. */
+export function jointsOf(l: Layout, tiles = tilesOf(l)): { x: number; y: number; dir: "v" | "h" }[] {
+  const g = gridOf(l);
+  const owner = new Map<string, string>();
+  const painted = new Set(l.cells);
+  for (const t of tiles)
+    for (let c = t.c0; c < t.c0 + t.cols; c++)
+      for (let r = t.r0; r < t.r0 + t.rows; r++) if (painted.has(cellKey(c, r))) owner.set(cellKey(c, r), t.id);
+  const seams = new Set(seamsOf(l, tiles).map((s) => `${s.c},${s.r},${s.dir}`));
+  const o = (c: number, r: number) => owner.get(cellKey(c, r));
+  const out: { x: number; y: number; dir: "v" | "h" }[] = [];
+  for (const k of seams) {
+    const [c, r, dir] = k.split(",");
+    const C = Number(c), R = Number(r);
+    if (dir === "v" && seams.has(`${C},${R + 1},v`) && o(C, R) === o(C, R + 1) && o(C + 1, R) === o(C + 1, R + 1))
+      out.push({ x: g.ox + (C + 1) * PITCH, y: g.oy + (R + 1) * PITCH, dir: "v" });
+    if (dir === "h" && seams.has(`${C + 1},${R},h`) && o(C, R) === o(C + 1, R) && o(C, R + 1) === o(C + 1, R + 1))
+      out.push({ x: g.ox + (C + 1) * PITCH, y: g.oy + (R + 1) * PITCH, dir: "h" });
   }
   return out;
 }
