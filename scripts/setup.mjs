@@ -128,7 +128,19 @@ function setupGridfinityBaseplate() {
     execFileSync("git", ["-C", cache, "fetch", "--quiet", "origin"], { stdio: "inherit" });
   }
   execFileSync("git", ["-C", cache, "checkout", "--quiet", GFE_COMMIT], { stdio: "inherit" });
-  copyFileSync(path.join(cache, "combined", "gridfinity_baseplate.scad"), path.join(PUBLIC, "models", "gridfinity_baseplate.scad"));
+  // Add screw holes where cells meet (scripts/baseplate_screws.scad): wrap the plate loop in uw_intersection_screws().
+  let gfe = readFileSync(path.join(cache, "combined", "gridfinity_baseplate.scad"), "utf8");
+  const loop = "  for(iy=[0:len(plate_list)-1])";
+  if (gfe.split(loop).length !== 2) throw new Error("Gridfinity Extended baseplate: plate loop not found, update the screw patch");
+  // Connector_Only prints one of each clip style; Clip_Seam_Only keeps only the straight-wall clip used on seams.
+  const clips = "  if(Connector_Clip_Enabled) {\n    ClipConnector(";
+  if (gfe.split(clips).length !== 2 || gfe.split("    translate([0,15,0])\n    ClipConnector(").length !== 2)
+    throw new Error("Gridfinity Extended baseplate: clip block not found, update the clip patch");
+  gfe = gfe.replace(clips, "  if(Connector_Clip_Enabled) {\n    if(!Clip_Seam_Only) ClipConnector(")
+    .replace("    translate([0,15,0])\n    ClipConnector(", "    if(!Clip_Seam_Only) translate([0,15,0])\n    ClipConnector(")
+    .replace("    translate([0,30,0])\n    ClipConnector(", "    translate([0, Clip_Seam_Only ? 0 : 30, 0])\n    ClipConnector(");
+  gfe = gfe.replace(loop, "  uw_intersection_screws()\n" + loop) + readFileSync(path.join(ROOT, "scripts", "baseplate_screws.scad"), "utf8");
+  writeFileSync(path.join(PUBLIC, "models", "gridfinity_baseplate.scad"), gfe);
   log(`Gridfinity Extended baseplate ${GFE_COMMIT.slice(0, 10)}`);
 }
 

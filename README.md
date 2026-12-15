@@ -81,8 +81,12 @@ in two passes by the web app) is kept for parts not yet rebuilt; no part in
 `models/` uses it now.
 
 The baseplate is Gridfinity Extended's (`combined/gridfinity_baseplate.scad`,
-pinned in `scripts/setup.mjs`), screwed to the desk through its centre holes and
-joined with its clip connectors.
+pinned in `scripts/setup.mjs`). Setup patches the copy it serves (the patch is
+`scripts/baseplate_screws.scad`, under the baseplate's GPL-3.0):
+`Intersection_Screws_Enabled` adds countersunk screw holes where four cells meet,
+so no cell is used up by a screw, and `Clip_Seam_Only` makes `Connector_Only`
+print just the straight-wall clip used on tile seams. Tiles are joined with flat
+dowel clips, butterfly keys or round filament pegs (the planner's Tile joiners).
 
 ## Adding or updating parts
 

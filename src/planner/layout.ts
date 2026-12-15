@@ -43,8 +43,9 @@ export const CHANNEL_SETTINGS: Setting[] = [
 
 /** Gridfinity Extended baseplate settings applied to every tile. */
 export const PLATE_SETTINGS: Setting[] = [
-  { name: "Center_Screw_Enabled", label: "Screw hole in each cell", initial: true },
-  { name: "Corner_Screw_Enabled", label: "Screw holes in cell corners", initial: false },
+  { name: "Screws", label: "Screw holes", initial: "between",
+    choices: [["between", "Where cells meet"], ["centre", "In each cell's centre"], ["none", "None"]],
+    help: "Where the baseplate is screwed to the desk. Where cells meet keeps every cell free: a countersunk hole at each point where four cells meet (a plate one cell wide gets one in each wall between cells instead). In each cell's centre adds a floor with a screw boss to every cell." },
   { name: "Joiner", label: "Tile joiners", initial: "clip",
     choices: [["clip", "Flat dowel clips"], ["butterfly", "Butterfly keys"], ["peg", "Round pegs (filament)"], ["none", "None"]],
     help: "What joins neighbouring baseplate tiles at their seams: printed flat dowel clips, printed butterfly keys set into the underside, or short pieces of 1.75 mm filament as round pegs." },
@@ -72,6 +73,12 @@ export function joinerOf(l: Layout): Joiner {
   if (typeof p.Joiner === "string") return p.Joiner as Joiner;
   return p.Connector_Clip_Enabled === false ? "none" : "clip";
 }
+
+export type ScrewMode = "between" | "centre" | "none";
+export const screwModeOf = (l: Layout): ScrewMode => {
+  const v = globalsOf(l).plate.Screws;
+  return v === "centre" || v === "none" ? v : "between";
+};
 
 export const globalsOf = (l: Layout) => l.globals ?? { channel: {}, plate: {} };
 
@@ -244,7 +251,9 @@ function tileIn(painted: Set<string>, tc0: number, tr0: number, tw: number, th: 
 export function tileDefines(t: Tile, l: Layout) {
   const plate = globalsOf(l).plate;
   const d = [`Width=[${t.cols},0]`, `Depth=[${t.rows},0]`];
-  for (const s of PLATE_SETTINGS) if (s.name !== "Joiner") d.push(`${s.name}=${scadLiteral(plate[s.name] ?? s.initial)}`);
+  for (const s of PLATE_SETTINGS) if (s.name !== "Joiner" && s.name !== "Screws" && (!s.when || s.when === joinerOf(l))) d.push(`${s.name}=${scadLiteral(plate[s.name] ?? s.initial)}`);
+  const sc = screwModeOf(l);
+  d.push(`Intersection_Screws_Enabled=${sc === "between"}`, `Center_Screw_Enabled=${sc === "centre"}`, "Corner_Screw_Enabled=false");
   const j = joinerOf(l);
   d.push(`Connector_Clip_Enabled=${j === "clip"}`, `Connector_Butterfly_Enabled=${j === "butterfly"}`, `Connector_Filament_Enabled=${j === "peg"}`);
   if (t.mask.length) {
@@ -285,16 +294,16 @@ export function bomOf(l: Layout, files: Record<string, string>, labels: Record<s
     add({ key: `plate|${defines.join("|")}`, kind: "plate", label: `Baseplate ${t.cols} × ${t.rows}${shape}`, file: "gridfinity_baseplate.scad", defines,
       filename: `baseplate_${t.cols}x${t.rows}${t.mask.length ? `_${t.mask.join("-")}` : ""}` });
     const plate = globalsOf(l).plate;
-    screws += ((plate.Center_Screw_Enabled ?? true) ? t.count : 0) + (plate.Corner_Screw_Enabled === true ? 4 * t.count : 0);
+
   }
   // Joiners between neighbouring tiles: one per cell edge along each seam.
   const plate = globalsOf(l).plate;
   const seams = seamsOf(l, tiles).length;
   const joiner = joinerOf(l);
   if (seams > 0 && joiner === "clip") {
-    const defines = ["Connector_Only=true", "Connector_Clip_Enabled=true",
+    const defines = ["Connector_Only=true", "Connector_Clip_Enabled=true", "Clip_Seam_Only=true",
       ...PLATE_SETTINGS.filter((s) => s.when === "clip").map((s) => `${s.name}=${scadLiteral(plate[s.name] ?? s.initial)}`)];
-    map.set("joiners", { key: "joiners", kind: "plate", label: `Flat dowel clips (the file holds one of each style: print the third, straight-wall one)`,
+    map.set("joiners", { key: "joiners", kind: "plate", label: "Flat dowel clips",
       file: "gridfinity_baseplate.scad", defines, qty: seams, filename: "tile_clips", printOne: true });
   } else if (seams > 0 && joiner === "butterfly") {
     map.set("joiners", { key: "joiners", kind: "plate", label: "Butterfly keys", file: "gridfinity_baseplate.scad",
@@ -308,7 +317,7 @@ export function bomOf(l: Layout, files: Record<string, string>, labels: Record<s
     add({ key: `part|${it.part}|${defines.join("|")}`, kind: "part", label: `${labels[it.part] ?? it.part}${size ? ` · ${size.replace(/-/g, " × ")}` : ""}`,
       file: files[it.part] ?? "", defines, filename: `${it.part}_${size || "default"}` });
   }
-  return { lines: [...map.values()], screws };
+  return { lines: [...map.values()], screws: screwsOf(l, tiles).length };
 }
 
 /** Painted cell edges shared by two different tiles: "v" = between (c, r) and (c + 1, r), "h" = between (c, r) and (c, r + 1). */
@@ -329,18 +338,32 @@ export function seamsOf(l: Layout, tiles = tilesOf(l)): { c: number; r: number; 
 }
 export const seamCount = (l: Layout, tiles = tilesOf(l)) => seamsOf(l, tiles).length;
 
-/** Screw holes in plan mm: one in each cell centre and/or four near its corners (13 mm from the centre). */
-export function screwsOf(l: Layout): { x: number; y: number }[] {
+/** Screw holes in plan mm, matching the baseplate (scripts/baseplate_screws.scad): per tile, every point where
+ *  four of its cells meet; a tile without one gets a hole in each wall between two of its cells; a single cell gets a
+ *  centre hole. Or one in each cell's centre. */
+export function screwsOf(l: Layout, tiles = tilesOf(l)): { x: number; y: number }[] {
   const g = gridOf(l);
-  const plate = globalsOf(l).plate;
-  const centre = (plate.Center_Screw_Enabled ?? true) !== false, corners = plate.Corner_Screw_Enabled === true;
+  const mode = screwModeOf(l);
+  const painted = new Set(l.cells);
   const out: { x: number; y: number }[] = [];
-  for (const k of l.cells) {
-    const [c, r] = k.split(",").map(Number);
-    if (c >= g.cols || r >= g.rows) continue;
-    const x = g.ox + (c + 0.5) * PITCH, y = g.oy + (r + 0.5) * PITCH;
-    if (centre) out.push({ x, y });
-    if (corners) for (const dx of [-13, 13]) for (const dy of [-13, 13]) out.push({ x: x + dx, y: y + dy });
+  if (mode === "none") return out;
+  for (const t of tiles) {
+    const on = (c: number, r: number) => c >= t.c0 && r >= t.r0 && c < t.c0 + t.cols && r < t.r0 + t.rows && painted.has(cellKey(c, r));
+    const X = (c: number) => g.ox + c * PITCH, Y = (r: number) => g.oy + r * PITCH;
+    if (mode === "centre") {
+      for (let c = t.c0; c < t.c0 + t.cols; c++) for (let r = t.r0; r < t.r0 + t.rows; r++) if (on(c, r)) out.push({ x: X(c + 0.5), y: Y(r + 0.5) });
+      continue;
+    }
+    const meet: { x: number; y: number }[] = [], walls: { x: number; y: number }[] = [], single: { x: number; y: number }[] = [];
+    for (let c = t.c0; c < t.c0 + t.cols; c++)
+      for (let r = t.r0; r < t.r0 + t.rows; r++) {
+        if (!on(c, r)) continue;
+        single.push({ x: X(c + 0.5), y: Y(r + 0.5) });
+        if (on(c + 1, r)) walls.push({ x: X(c + 1), y: Y(r + 0.5) });
+        if (on(c, r + 1)) walls.push({ x: X(c + 0.5), y: Y(r + 1) });
+        if (on(c + 1, r) && on(c, r + 1) && on(c + 1, r + 1)) meet.push({ x: X(c + 1), y: Y(r + 1) });
+      }
+    out.push(...(meet.length ? meet : walls.length ? walls : single));
   }
   return out;
 }
