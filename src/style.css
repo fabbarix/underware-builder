@@ -294,6 +294,11 @@ button.bom-row:hover { border-color: var(--accent); box-shadow: 0 0 0 3px color-
 .pd-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .pd-head h3 { margin: 0; font-size: 16px; }
 .pd-head p { margin: 2px 0 0; color: var(--accent); font-weight: 600; font-size: 13px; }
+.pd-nav { display: flex; gap: 6px; align-items: center; }
+.pd-prev, .pd-next { border: 1px solid var(--card-border); background: #fff; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; font-size: 18px; line-height: 1; color: var(--text); }
+.pd-prev:disabled, .pd-next:disabled { opacity: 0.35; cursor: default; }
+.prow.two { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 8px; }
+.prow.two select { width: 100%; }
 .pd-close { border: none; background: #f1f2f5; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; color: var(--muted); }
 .pd-close:hover { background: #e6e8ee; color: var(--text); }
 .pd-view { position: relative; flex: 1; min-height: 0; }

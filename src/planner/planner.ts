@@ -3,14 +3,14 @@
 import { FIELD_HINTS, hidePopovers, infoButton } from "../illustrations";
 import { deflateSync, inflateSync, strFromU8, strToU8, zipSync } from "fflate";
 import type { Engine } from "../engine";
-import { PieceCache, showPiece, type PieceRef } from "./pieces";
+import { PieceCache, showPiece, showPlates, type PieceRef } from "./pieces";
 import { Desk3D } from "./view3d";
-import { packPlates } from "./plates";
+import { packPlates, plate3mf, stlTo3mf } from "./plates";
 import type { Value } from "../params";
 import type { CatalogPart } from "../protocol";
 import {
   BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, isClipCell, itemCells, itemPieces, itemWidth, maxRun, newLayout, toPlan,
-  parseLayout, placeable, tilesOf, uid, type Block, type Item, type Layout, type Setting,
+  parseLayout, placeable, tilesOf, uid, type Block, type BomLine, type Item, type Layout, type Setting,
 } from "./layout";
 
 type Tool = "select" | "paint" | "erase" | "block" | "place";
@@ -249,16 +249,32 @@ export class Planner {
 
     this.sections.bom = el("div");
     this.sections.problems = el("div");
-    const exportBtn = el("button", { type: "button", className: "primary" }, "Download all STLs (.zip)");
+    const exportBtn = el("button", { type: "button", className: "primary" }, "Download all (.zip)");
     exportBtn.onclick = () => void this.exportZip(exportBtn);
+    const viewBtn = el("button", { type: "button", title: "See how the pieces are laid out on each print plate" }, "View plates");
+    viewBtn.onclick = () => void this.viewPlates(viewBtn);
     const packSel = el("select", { className: "pack-select" },
-      el("option", { value: "parts" }, "One STL per part"),
+      el("option", { value: "parts" }, "One file per part"),
       el("option", { value: "plates" }, "Full print plates for my bed"));
     packSel.value = localStorage.getItem(PACK_KEY) === "plates" ? "plates" : "parts";
-    packSel.onchange = () => localStorage.setItem(PACK_KEY, packSel.value);
+    const fmtSel = el("select", { className: "fmt-select" }, el("option", { value: "stl" }, "STL"), el("option", { value: "3mf" }, "3MF"));
+    fmtSel.value = localStorage.getItem(FMT_KEY) === "3mf" ? "3mf" : "stl";
+    const syncExport = () => {
+      viewBtn.disabled = packSel.value !== "plates";
+      viewBtn.title = viewBtn.disabled ? "Pick Full print plates to see them" : "See how the pieces are laid out on each print plate";
+    };
+    packSel.onchange = () => {
+      localStorage.setItem(PACK_KEY, packSel.value);
+      syncExport();
+    };
+    fmtSel.onchange = () => localStorage.setItem(FMT_KEY, fmtSel.value);
+    syncExport();
     this.packSel = packSel;
-    const packField = el("label", { className: "pfield" }, el("span", {}, "Files in the zip"), packSel,
-      el("span", { className: "help" }, "Full plates fill the printer bed set above with as many pieces as fit, all copies included."));
+    this.fmtSel = fmtSel;
+    const packField = el("div", { className: "prow two" },
+      el("label", { className: "pfield" }, el("span", {}, "Files in the zip"), packSel),
+      el("label", { className: "pfield" }, el("span", {}, "Format"), fmtSel));
+    const packHelp = el("p", { className: "help" }, "Full plates fill the printer bed set above with as many pieces as fit, all copies included. 3MF keeps each piece a separate object in the slicer.");
     const saveBtn = el("button", { type: "button" }, "Save plan");
     saveBtn.onclick = () => download(strToU8(JSON.stringify(this.layout, null, 2)), "desk-plan.json", "application/json");
     const openInp = el("input", { type: "file", accept: ".json,application/json" });
@@ -304,8 +320,8 @@ export class Planner {
     const out = el("section", { className: "psec" },
       cardHead("Parts list", "5"),
       this.sections.problems, this.sections.bom,
-      packField,
-      el("div", { className: "prow wrap" }, exportBtn),
+      packField, packHelp,
+      el("div", { className: "prow wrap" }, exportBtn, viewBtn),
       el("div", { className: "prow wrap" }, saveBtn, openBtn, linkBtn, newBtn, openInp),
     );
     this.sections.settings = el("div", { className: "psettings" });
@@ -318,6 +334,7 @@ export class Planner {
   }
 
   private packSel!: HTMLSelectElement;
+  private fmtSel!: HTMLSelectElement;
   private bedSelect!: HTMLSelectElement;
   private bedPicker() {
     const sel = el("select", { className: "bed-select" });
@@ -1055,52 +1072,75 @@ export class Planner {
     }
   }
 
-  private async exportZip(btn: HTMLButtonElement) {
+  /** Renders every printed piece of the plan (from the cache when it can). */
+  private async renderPieces(lines: BomLine[]) {
+    const out: { line: BomLine; data: ArrayBuffer }[] = [];
+    const todo = lines.filter((l) => l.file);
+    for (const [i, line] of todo.entries()) {
+      this.flash(`Rendering ${i + 1} of ${todo.length}: ${line.label}…`, "busy");
+      out.push({ line, data: await this.cache.get({ file: line.file, defines: line.defines }) });
+    }
+    return out;
+  }
+
+  private packed(rendered: { line: BomLine; data: ArrayBuffer }[]) {
+    this.flash("Arranging pieces on print plates…", "busy");
+    return packPlates(rendered.map(({ line, data }) => ({ label: line.label, stl: data, qty: line.qty })), this.layout.bed.w, this.layout.bed.d);
+  }
+
+  private async viewPlates(btn: HTMLButtonElement) {
     const { lines } = bomOf(this.layout, this.files, this.labels, this.params);
+    if (!lines.length) return this.flash("Nothing to print yet.", "error");
+    btn.disabled = true;
+    try {
+      const plates = this.packed(await this.renderPieces(lines));
+      this.statusEl.hidden = true;
+      showPlates(plates, this.layout.bed);
+    } catch (e) {
+      this.flash(`Couldn't build the plates: ${(e as Error).message}`, "error");
+    } finally {
+      btn.disabled = this.packSel.value !== "plates";
+    }
+  }
+
+  private async exportZip(btn: HTMLButtonElement) {
+    const { lines, screws } = bomOf(this.layout, this.files, this.labels, this.params);
     if (!lines.length) return this.flash("Nothing to export yet.", "error");
     const { problems } = checkLayout(this.layout, this.labels);
     btn.disabled = true;
     const files: Record<string, Uint8Array> = {};
     const bom: string[] = ["Underware desk plan, Gridfinity 42 mm", ""];
     const plates = this.packSel.value === "plates";
-    const pieces: { label: string; stl: ArrayBuffer; qty: number }[] = [];
+    const fmt = this.fmtSel.value === "3mf" ? "3mf" : "stl";
     try {
-      for (const [i, line] of lines.entries()) {
-        this.flash(`Rendering ${i + 1} of ${lines.length}: ${line.label}…`, "busy");
-        if (!line.file) {
-          bom.push(`${line.qty} x ${line.label}`);
-          continue;
-        }
-        const data = await this.cache.get({ file: line.file, defines: line.defines });
-        if (plates) {
-          pieces.push({ label: line.label, stl: data, qty: line.qty });
-          bom.push(`${line.printOne ? `print ${line.qty}: ` : `${line.qty} x `}${line.label}`);
-          continue;
-        }
-        const name = `${line.kind === "plate" ? "baseplates" : "channels"}/${line.filename.replace(/[^A-Za-z0-9_.-]+/g, "_")}${line.printOne ? `_print${line.qty}` : `_x${line.qty}`}.stl`;
-        files[name] = new Uint8Array(data);
-        bom.push(`${line.printOne ? `print ${line.qty}: ` : `${line.qty} x `}${line.label}  ->  ${name}`);
-      }
-      let count = Object.keys(files).length;
+      const rendered = await this.renderPieces(lines);
+      for (const line of lines) if (!line.file) bom.push(`${line.qty} x ${line.label}`);
+      let count = 0;
       if (plates) {
-        this.flash("Arranging pieces on print plates…", "busy");
+        for (const { line } of rendered) bom.push(`${line.printOne ? `print ${line.qty}: ` : `${line.qty} x `}${line.label}`);
+        const packed = this.packed(rendered);
         const { w, d } = this.layout.bed;
-        const packed = packPlates(pieces, w, d);
         bom.push("", `Print plates for a ${w} x ${d} mm bed:`);
         for (const [i, pl] of packed.entries()) {
-          const name = `plates/plate_${String(i + 1).padStart(2, "0")}.stl`;
-          files[name] = pl.stl;
+          const name = `plates/plate_${String(i + 1).padStart(2, "0")}.${fmt}`;
+          files[name] = fmt === "3mf" ? plate3mf(pl) : pl.stl;
           bom.push(`${name}: ${pl.contents.join(", ")}${pl.oversize ? "  (larger than the bed!)" : ""}`);
         }
         count = packed.length;
+      } else {
+        for (const { line, data } of rendered) {
+          const name = `${line.kind === "plate" ? "baseplates" : "channels"}/${line.filename.replace(/[^A-Za-z0-9_.-]+/g, "_")}${line.printOne ? `_print${line.qty}` : `_x${line.qty}`}.${fmt}`;
+          files[name] = fmt === "3mf" ? stlTo3mf(data, line.label) : new Uint8Array(data);
+          bom.push(`${line.printOne ? `print ${line.qty}: ` : `${line.qty} x `}${line.label}  ->  ${name}`);
+        }
+        count = rendered.length;
       }
-      const { screws } = bomOf(this.layout, this.files, this.labels, this.params);
       bom.push("", `${screws} screws (countersunk, about 4 mm) to fix the baseplates under the desk.`);
       if (problems.length) bom.push("", "Warnings:", ...problems.map((p) => `- ${p.text}`));
       files["parts-list.txt"] = strToU8(bom.join("\n") + "\n");
       files["desk-plan.json"] = strToU8(JSON.stringify(this.layout, null, 2));
       download(zipSync(files, { level: 6 }), "underware-desk.zip", "application/zip");
-      this.flash(plates ? `Exported ${count} print plates.` : `Exported ${count} STL files.`);
+      this.flash(plates ? `Exported ${count} print plates (${fmt.toUpperCase()}).` : `Exported ${count} ${fmt.toUpperCase()} files.`);
     } catch (e) {
       this.flash(`Export failed: ${(e as Error).message}`, "error");
     } finally {
@@ -1110,6 +1150,7 @@ export class Planner {
 }
 
 const PACK_KEY = "underware-pack";
+const FMT_KEY = "underware-format";
 const snap = (v: number) => Math.round(v / 5) * 5;
 
 function download(data: Uint8Array, name: string, mime: string) {

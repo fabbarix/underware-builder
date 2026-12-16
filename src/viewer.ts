@@ -119,6 +119,20 @@ export class Viewer {
     this.needsRender = true;
   }
 
+  private outline: THREE.Line | null = null;
+  /** Draw the print bed (0,0 to w,d) under the part, or remove it with null. */
+  setBed(bed: { w: number; d: number } | null) {
+    if (this.outline) this.scene.remove(this.outline);
+    this.outline = null;
+    if (bed) {
+      const pts = [[0, 0], [bed.w, 0], [bed.w, bed.d], [0, bed.d], [0, 0]].map(([x, y]) => new THREE.Vector3(x, y, 0.05));
+      this.outline = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x5b4bc4 }));
+      this.scene.add(this.outline);
+      this.setGrid(Math.max(bed.w, bed.d) * 2.2);
+    }
+    this.needsRender = true;
+  }
+
   resetFraming() {
     this.hasFramed = false;
   }
