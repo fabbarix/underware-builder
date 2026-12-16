@@ -230,6 +230,12 @@ main[hidden] { display: none; }
 .item.sel .body { stroke: #111; stroke-width: 2.5; vector-effect: non-scaling-stroke; }
 .item.bad .body { fill: #d23b3b; }
 .item.ghost { opacity: 0.55; }
+.item .split { stroke: #fff; stroke-width: 2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.item .handle { cursor: grab; }
+.item .handle rect { fill: #fff; stroke: #111; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.item .handle path { fill: none; stroke: #111; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.item .handle:hover rect { fill: var(--accent); stroke: var(--accent); }
+.item .handle:hover path { stroke: #fff; }
 
 @media (max-width: 800px) {
   .planner { flex-direction: column-reverse; }

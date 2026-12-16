@@ -7,7 +7,7 @@
 // the desk from below and the picture matches the plan.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { PITCH, gridOf, itemCells, itemDefines, tileDefines, tilesOf, type Layout } from "./layout";
+import { PITCH, gridOf, itemDefines, itemPieces, tileDefines, tilesOf, toPlan, type Layout } from "./layout";
 import { parseStl, type PieceCache } from "./pieces";
 
 const DESK_T = 25;
@@ -91,7 +91,8 @@ export class Desk3D {
     const tiles = tilesOf(l);
     const jobs: (() => Promise<void>)[] = [];
     let plateH = 4.65;
-    const plateMat = new THREE.MeshStandardMaterial({ color: 0xa7adb8, roughness: 0.6 });
+    // Slightly see-through, so the channel clips show inside the sockets.
+    const plateMat = new THREE.MeshStandardMaterial({ color: 0x5f6b7a, roughness: 0.6, transparent: true, opacity: 0.6, depthWrite: false });
     const tileMeshes: THREE.Mesh[] = [];
     for (const t of tiles) {
       jobs.push(async () => {
@@ -106,17 +107,16 @@ export class Desk3D {
         group.add(m);
       });
     }
-    for (const it of l.items) {
+    for (const it of l.items) for (const pc of itemPieces(it, l)) {
       jobs.push(async () => {
-        const geo = parseStl(await this.cache.get({ file: this.files[it.part], defines: itemDefines(it, l, this.params[it.part]) }));
+        const geo = parseStl(await this.cache.get({ file: this.files[it.part], defines: itemDefines(it, l, this.params[it.part], pc.values) }));
         const bb = geo.boundingBox!;
         const h = Number(it.values.Height_Units ?? l.globals?.channel?.Height_Units ?? 6) * 7; // rim height in the part's frame
         geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -h);
         const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: new THREE.Color(this.colors[it.part] ?? "#5b4bc4"), roughness: 0.55 }));
         // part +Y ("forward") points up on the plan (world -Y), then turn clockwise as placed
         m.rotation.z = Math.PI - (it.rot * Math.PI) / 2;
-        const cells = itemCells(it);
-        const cx = cells.reduce((a, [c]) => a + c, 0) / cells.length, cy = cells.reduce((a, [, r]) => a + r, 0) / cells.length;
+        const [cx, cy] = toPlan(it, 0, pc.offset + (pc.len - 1) / 2);
         m.position.set(g.ox + (cx + 0.5) * PITCH, g.oy + (cy + 0.5) * PITCH, 0);
         m.userData.channel = true;
         group.add(m);
