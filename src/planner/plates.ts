@@ -1,3 +1,4 @@
+import { strToU8, zipSync } from "fflate";
 // Packs printed pieces onto print-bed sized plates and writes one binary STL per plate.
 
 export interface PlateInput {
@@ -16,11 +17,13 @@ export interface Plate {
   contents: string[];
   /** True when a piece is larger than the bed and got a plate of its own. */
   oversize: boolean;
+  /** The pieces and where they sit, for 3MF export. */
+  placed: Placed[];
 }
 
 interface Mesh { tris: Float32Array; w: number; d: number; h: number }
 interface Rect { x: number; y: number; w: number; d: number }
-interface Placed { mesh: Mesh; label: string; x: number; y: number; rot: boolean }
+export interface Placed { mesh: Mesh; label: string; x: number; y: number; rot: boolean }
 
 /** Gap between pieces, in mm. Pieces may touch the bed edge so a tile sized to the bed still fits. */
 const GAP = 4;
@@ -128,8 +131,8 @@ export function packPlates(inputs: PlateInput[], bedW: number, bedD: number): Pl
     const dx = Math.max(0, (bedW - mx) / 2), dy = Math.max(0, (bedD - my) / 2);
     for (const p of b.placed) { p.x += dx; p.y += dy; }
   }
-  const plates = bins.map((b) => ({ stl: writeStl(b.placed), contents: tally(b.placed), oversize: false }));
-  for (const p of oversize) plates.push({ stl: writeStl([p]), contents: tally([p]), oversize: true });
+  const plates: Plate[] = bins.map((b) => ({ stl: writeStl(b.placed), contents: tally(b.placed), oversize: false, placed: b.placed }));
+  for (const p of oversize) plates.push({ stl: writeStl([p]), contents: tally([p]), oversize: true, placed: [p] });
   return plates;
 }
 
@@ -139,7 +142,23 @@ function tally(placed: Placed[]) {
   return [...n].map(([label, q]) => `${q} x ${label}`);
 }
 
-/** Writes the placed pieces as one binary STL. A rotated piece is turned 90° about Z. */
+/** Triangle vertices of a placed piece in bed coordinates. A rotated piece is turned 90° about Z;
+ *  rotating (x, y) to (d - y, x) keeps it in its own box and keeps the winding order. */
+function* placedTris(p: Placed): Generator<Float32Array> {
+  const t = p.mesh.tris;
+  const out = new Float32Array(9);
+  for (let i = 0; i < t.length; i += 9) {
+    for (let k = 0; k < 9; k += 3) {
+      const x = t[i + k], y = t[i + k + 1];
+      out[k] = p.rot ? p.x + (p.mesh.d - y) : p.x + x;
+      out[k + 1] = p.rot ? p.y + x : p.y + y;
+      out[k + 2] = t[i + k + 2];
+    }
+    yield out;
+  }
+}
+
+/** Writes the placed pieces as one binary STL. */
 function writeStl(placed: Placed[]): Uint8Array {
   const n = placed.reduce((s, p) => s + p.mesh.tris.length / 9, 0);
   const buf = new ArrayBuffer(84 + n * 50);
@@ -147,17 +166,8 @@ function writeStl(placed: Placed[]): Uint8Array {
   new Uint8Array(buf).set(new TextEncoder().encode("Underware print plate"));
   v.setUint32(80, n, true);
   let o = 84;
-  const p3 = new Float32Array(9);
   for (const p of placed) {
-    const t = p.mesh.tris;
-    for (let i = 0; i < t.length; i += 9) {
-      for (let k = 0; k < 9; k += 3) {
-        const x = t[i + k], y = t[i + k + 1];
-        // Rotating (x, y) to (d - y, x) keeps the piece in its own box and the winding order.
-        p3[k] = p.rot ? p.x + (p.mesh.d - y) : p.x + x;
-        p3[k + 1] = p.rot ? p.y + x : p.y + y;
-        p3[k + 2] = t[i + k + 2];
-      }
+    for (const p3 of placedTris(p)) {
       const ux = p3[3] - p3[0], uy = p3[4] - p3[1], uz = p3[5] - p3[2];
       const wx = p3[6] - p3[0], wy = p3[7] - p3[1], wz = p3[8] - p3[2];
       let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
@@ -169,4 +179,51 @@ function writeStl(placed: Placed[]): Uint8Array {
     }
   }
   return new Uint8Array(buf);
+}
+
+// ------------------------------------------------------------------ 3MF
+
+const xmlEscape = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+
+/** A 3MF file (a zip) with one object per piece, so a slicer can still move them one by one. */
+export function write3mf(pieces: { name: string; tris: Iterable<Float32Array> }[]): Uint8Array {
+  const objects: string[] = [];
+  const items: string[] = [];
+  pieces.forEach((pc, n) => {
+    const index = new Map<string, number>();
+    const verts: string[] = [];
+    const tris: string[] = [];
+    const vid = (x: number, y: number, z: number) => {
+      const k = `${x.toFixed(4)} ${y.toFixed(4)} ${z.toFixed(4)}`;
+      let i = index.get(k);
+      if (i === undefined) {
+        i = verts.length;
+        index.set(k, i);
+        verts.push(`<vertex x="${x.toFixed(4)}" y="${y.toFixed(4)}" z="${z.toFixed(4)}"/>`);
+      }
+      return i;
+    };
+    for (const t of pc.tris) {
+      const a = vid(t[0], t[1], t[2]), b = vid(t[3], t[4], t[5]), c = vid(t[6], t[7], t[8]);
+      if (a !== b && b !== c && a !== c) tris.push(`<triangle v1="${a}" v2="${b}" v3="${c}"/>`);
+    }
+    const id = n + 1;
+    objects.push(`<object id="${id}" type="model" name="${xmlEscape(pc.name)}"><mesh><vertices>${verts.join("")}</vertices><triangles>${tris.join("")}</triangles></mesh></object>`);
+    items.push(`<item objectid="${id}"/>`);
+  });
+  const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>${objects.join("")}</resources><build>${items.join("")}</build></model>\n`;
+  return zipSync({
+    "[Content_Types].xml": strToU8(`<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>\n`),
+    "_rels/.rels": strToU8(`<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>\n`),
+    "3D/3dmodel.model": strToU8(model),
+  }, { level: 6 });
+}
+
+/** A print plate as 3MF, one object per piece. */
+export const plate3mf = (pl: Plate) => write3mf(pl.placed.map((p, i) => ({ name: `${p.label} ${i + 1}`, tris: placedTris(p) })));
+
+/** One piece's binary STL as a 3MF with a single object. */
+export function stlTo3mf(buf: ArrayBuffer, name: string) {
+  const m = readStl(buf);
+  return write3mf([{ name, tris: placedTris({ mesh: m, label: name, x: 0, y: 0, rot: false }) }]);
 }

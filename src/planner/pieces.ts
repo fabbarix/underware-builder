@@ -141,3 +141,42 @@ export async function showPiece(cache: PieceCache, ref: PieceRef, title: string,
     d.status.textContent = `Couldn't render this piece: ${(e as Error).message}`;
   }
 }
+
+// ------------------------------------------------------------------ print plates dialog
+
+let platesDlg: { el: HTMLDialogElement; title: HTMLElement; sub: HTMLElement; viewer: Viewer; prev: HTMLButtonElement; next: HTMLButtonElement } | null = null;
+
+/** Browse the packed print plates one at a time, each on an outline of the bed. */
+export function showPlates(plates: { stl: Uint8Array; contents: string[]; oversize: boolean }[], bed: { w: number; d: number }) {
+  if (!platesDlg) {
+    const el = document.createElement("dialog");
+    el.className = "piece-dialog plates-dialog";
+    el.innerHTML = `<div class="pd-head"><div><h3></h3><p></p></div><div class="pd-nav"><button type="button" class="pd-prev" aria-label="Previous plate">‹</button><button type="button" class="pd-next" aria-label="Next plate">›</button><button type="button" class="pd-close" aria-label="Close">✕</button></div></div><div class="pd-view"></div>`;
+    document.body.append(el);
+    const viewer = new Viewer(el.querySelector<HTMLElement>(".pd-view")!);
+    el.querySelector<HTMLButtonElement>(".pd-close")!.onclick = () => el.close();
+    el.addEventListener("click", (e) => { if (e.target === el) el.close(); });
+    platesDlg = { el, title: el.querySelector("h3")!, sub: el.querySelector("p")!, viewer, prev: el.querySelector(".pd-prev")!, next: el.querySelector(".pd-next")! };
+  }
+  const d = platesDlg;
+  let i = 0;
+  const show = () => {
+    const pl = plates[i];
+    d.title.textContent = `Plate ${i + 1} of ${plates.length}${pl.oversize ? " (larger than the bed)" : ""}`;
+    d.sub.textContent = pl.contents.join(" · ");
+    d.prev.disabled = i === 0;
+    d.next.disabled = i === plates.length - 1;
+    d.viewer.showStl(pl.stl.buffer.slice(pl.stl.byteOffset, pl.stl.byteOffset + pl.stl.byteLength) as ArrayBuffer);
+    d.viewer.setBed(bed);
+    d.viewer.frame();
+  };
+  d.prev.onclick = () => { if (i > 0) { i--; show(); } };
+  d.next.onclick = () => { if (i < plates.length - 1) { i++; show(); } };
+  d.el.onkeydown = (e) => {
+    if (e.key === "ArrowLeft") d.prev.click();
+    if (e.key === "ArrowRight") d.next.click();
+  };
+  d.el.showModal();
+  d.viewer.resetFraming();
+  show();
+}
