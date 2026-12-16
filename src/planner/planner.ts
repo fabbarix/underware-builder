@@ -334,7 +334,9 @@ export class Planner {
   private syncBedSelect() {
     if (!this.bedSelect) return;
     const { w, d } = this.layout.bed;
-    const i = BED_PRESETS.findIndex((b) => b.w === w && b.d === d);
+    // Several printers share a bed size: keep the one the person picked when it still matches.
+    const cur = BED_PRESETS[Number(this.bedSelect.value)];
+    const i = this.bedSelect.value && cur?.w === w && cur.d === d ? Number(this.bedSelect.value) : BED_PRESETS.findIndex((b) => b.w === w && b.d === d);
     this.bedSelect.value = i < 0 ? "" : String(i);
   }
 
