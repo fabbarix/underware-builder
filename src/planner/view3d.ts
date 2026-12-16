@@ -128,7 +128,7 @@ export class Desk3D {
         geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -h);
         const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: new THREE.Color(this.colors[it.part] ?? "#5b4bc4"), roughness: 0.55 }));
         // part +Y ("forward") points up on the plan (world -Y), then turn clockwise as placed
-        m.rotation.z = Math.PI - (it.rot * Math.PI) / 2;
+        m.rotation.z = Math.PI + (it.rot * Math.PI) / 2;
         const [cx, cy] = toPlan(it, (itemWidth(it) - 1) / 2, pc.offset + (pc.len - 1) / 2);
         m.position.set(g.ox + (cx + 0.5) * PITCH, g.oy + (cy + 0.5) * PITCH, 0);
         m.userData = { channel: true, itemId: it.id, offset: pc.offset, len: pc.len, width: itemWidth(it) };

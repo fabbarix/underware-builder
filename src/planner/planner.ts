@@ -1034,8 +1034,8 @@ export class Planner {
       const t = set.has(cellKey(c, r - 1)) ? 0 : 3, b = set.has(cellKey(c, r + 1)) ? 0 : 3;
       grp.append(svg("rect", { x: x + l, y: y + t, width: PITCH - l - rr, height: PITCH - t - b, class: "body" }));
     }
-    // Start cell marker + direction arrow.
-    const [c0, r0] = [it.c, it.r];
+    // Start marker + direction arrow, on the part's first cell (an adapter's start cell can be empty).
+    const [c0, r0] = cells[0] ?? [it.c, it.r];
     const cx = g.ox + c0 * PITCH + PITCH / 2, cy = g.oy + r0 * PITCH + PITCH / 2;
     const ang = it.rot * 90;
     const arrow = svg("path", { d: "M-6 6 L0 -8 L6 6 Z", class: "arrow", transform: `translate(${cx} ${cy}) rotate(${ang})` });
