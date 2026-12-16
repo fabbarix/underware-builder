@@ -55,7 +55,13 @@ export const PLATE_SETTINGS: Setting[] = [
 export interface BedPreset { label: string; w: number; d: number }
 export const BED_PRESETS: BedPreset[] = [
   { label: "Bambu Lab A1 mini", w: 180, d: 180 },
-  { label: "Bambu Lab A1 / P1S / X1C", w: 256, d: 256 },
+  { label: "Bambu Lab A1 / P1P / P1S / P2S / X1 series", w: 256, d: 256 },
+  { label: "Bambu Lab X2D", w: 256, d: 256 },
+  { label: "Bambu Lab X2D, both nozzles", w: 235.5, d: 256 },
+  { label: "Bambu Lab A2L", w: 330, d: 320 },
+  { label: "Bambu Lab H2C", w: 330, d: 320 },
+  { label: "Bambu Lab H2D", w: 350, d: 320 },
+  { label: "Bambu Lab H2S", w: 340, d: 320 },
   { label: "Prusa MINI+", w: 180, d: 180 },
   { label: "Prusa MK4S", w: 250, d: 210 },
   { label: "Prusa CORE One", w: 250, d: 220 },
