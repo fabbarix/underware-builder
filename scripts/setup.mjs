@@ -169,6 +169,7 @@ async function setupFonts() {
 // ---------------------------------------------------------------- models
 const LABELS = {
   I_channel: "I channel (straight)",
+  adapter: "N to M adapter",
   gridfinity_baseplate: "Gridfinity baseplate",
 };
 

@@ -110,8 +110,15 @@ export function cellBlocked(l: Layout, g: Grid, c: number, r: number) {
 // own frame (x right, y "forward" = up on the plan), origin at the start cell.
 
 type Num = (name: string, dflt?: number) => number;
-/** stretch: the length parameter, in cells along the part's forward axis, that can be dragged and is split to fit the bed. */
-interface Kind { params: [string, string, number][]; cells: (n: Num) => [number, number][]; stretch?: string }
+/** stretch: the length parameter, in cells along the part's forward axis, that can be dragged and (unless split is false) is
+ *  split to fit the bed. minLen: shortest length. choices: text parameters shown as a select. width: cells across. */
+interface Kind {
+  params: [string, string, number][];
+  choices?: { name: string; label: string; initial: string; options: [string, string][] }[];
+  cells: (n: Num, s: (name: string, dflt: string) => string) => [number, number][];
+  stretch?: string; minLen?: number; split?: boolean;
+  width?: (n: Num) => number;
+}
 
 const range = (a: number, b: number) => (b < a ? [] : Array.from({ length: b - a + 1 }, (_, i) => a + i));
 const rect = (x0: number, x1: number, y0: number, y1: number) =>
@@ -141,7 +148,24 @@ const jog = (pre: string): Kind => ({
 
 export const KINDS: Record<string, Kind> = {
   I_channel: { params: [["Length_Units", "Length (cells)", 3], ["Width_Units", "Width (cells)", 1]],
-    cells: (n) => rect(0, Math.max(1, n("Width_Units", 1)) - 1, 0, Math.max(1, n("Length_Units", 1)) - 1), stretch: "Length_Units" },
+    cells: (n) => rect(0, Math.max(1, n("Width_Units", 1)) - 1, 0, Math.max(1, n("Length_Units", 1)) - 1), stretch: "Length_Units",
+    width: (n) => Math.max(1, Math.round(n("Width_Units", 1))) },
+  // models/adapter.scad: straight first and last unit, S-curve between. The plan is the desk's underside seen from
+  // below, so the part's own left (its -x, as in the part editor) is on the right of the plan.
+  adapter: {
+    params: [["From_Units", "Start width (cells)", 1], ["To_Units", "End width (cells)", 2], ["Length_Units", "Length (cells)", 3]],
+    choices: [{ name: "Align", label: "Straight side", initial: "left", options: [["right", "Left on the plan"], ["center", "Centred"], ["left", "Right on the plan"]] }],
+    cells: (n, s) => {
+      const N = Math.max(1, Math.round(n("From_Units", 1))), M = Math.max(1, Math.round(n("To_Units", 2)));
+      const L = Math.max(3, Math.round(n("Length_Units", 3))), W = Math.max(N, M), a = s("Align", "left");
+      const shift = (w: number) => (a === "left" ? 0 : a === "right" ? W - w : Math.floor((W - w) / 2));
+      // cells in the part's own x (0 = its left), mirrored onto the plan
+      const row = (w: number, y: number) => range(shift(w), shift(w) + w - 1).map((x) => [W - 1 - x, y] as [number, number]);
+      return [...row(N, 0), ...range(1, L - 2).flatMap((y) => row(W, y)), ...row(M, L - 1)];
+    },
+    stretch: "Length_Units", minLen: 3, split: false,
+    width: (n) => Math.max(1, Math.round(n("From_Units", 1)), Math.round(n("To_Units", 2))),
+  },
 };
 
 export const placeable = (partId: string) => partId in KINDS;
@@ -155,7 +179,7 @@ export function toPlan(it: Item, x: number, y: number): [number, number] {
 }
 
 /** Width of a channel in cells (its cells run from x = 0 to width - 1 in the part frame). */
-export const itemWidth = (it: Item) => Math.max(1, Math.round(Number(it.values.Width_Units ?? 1)));
+export const itemWidth = (it: Item) => KINDS[it.part]?.width?.(numOf(it)) ?? 1;
 export const CUTOUT_KEYS = ["Cutouts_Left", "Cutouts_Right"] as const;
 /** Units of a channel piece that carry clips (as in models/I_channel.scad): no side cutout there. */
 export const isClipCell = (i: number, len: number) => i % 2 === 0 || i === len - 1;
@@ -168,7 +192,7 @@ export const maxRun = (l: Layout) => Math.max(1, Math.floor((Math.max(l.bed.w, l
 export function itemPieces(it: Item, l: Layout): { offset: number; len: number; values: Record<string, Value> }[] {
   const s = KINDS[it.part]?.stretch;
   const total = s ? Math.max(1, Math.round(Number(it.values[s] ?? 1))) : 0;
-  if (!s || total <= maxRun(l)) return [{ offset: 0, len: total || 1, values: it.values }];
+  if (!s || total <= maxRun(l) || KINDS[it.part].split === false) return [{ offset: 0, len: total || 1, values: it.values }];
   // Side cutouts are stored per unit of the whole channel; each piece gets its own units, counted from 0.
   const cut = (key: string, off: number, len: number) => {
     const v = it.values[key];
@@ -192,16 +216,21 @@ export function itemPieces(it: Item, l: Layout): { offset: number; len: number; 
 export function itemCells(it: Item): [number, number][] {
   const kind = KINDS[it.part];
   if (!kind) return [[it.c, it.r]];
-  const n: Num = (name, d = 1) => {
+  const str = (name: string, d: string) => (typeof it.values[name] === "string" ? (it.values[name] as string) : d);
+  return kind.cells(numOf(it), str).map(([x, y]) => toPlan(it, x, y));
+}
+
+function numOf(it: Item): Num {
+  return (name, d = 1) => {
     const v = it.values[name];
     return typeof v === "number" ? v : typeof v === "boolean" ? (v ? 1 : 0) : d;
   };
-  return kind.cells(n).map(([x, y]) => toPlan(it, x, y));
 }
 
 export function defaultValues(partId: string): Record<string, Value> {
   const v: Record<string, Value> = {};
   for (const [name, , d] of KINDS[partId]?.params ?? []) v[name] = d;
+  for (const c of KINDS[partId]?.choices ?? []) v[c.name] = c.initial;
   return v;
 }
 
@@ -229,6 +258,9 @@ export function checkLayout(l: Layout, labels: Record<string, string>): Check {
     if (off) problems.push({ itemId: it.id, text: `${name} hangs off the baseplate` });
     if (blocked) problems.push({ itemId: it.id, text: `${name} hits a blocking` });
     if (overlap) problems.push({ itemId: it.id, text: `${name} overlaps another part` });
+    const k = KINDS[it.part];
+    if (k?.stretch && k.split === false && Number(it.values[k.stretch] ?? 1) > maxRun(l))
+      problems.push({ itemId: it.id, text: `${name} is longer than your print bed (${maxRun(l)} cells) and can't be split` });
   }
   return { bad, problems };
 }
@@ -360,10 +392,13 @@ export function bomOf(l: Layout, files: Record<string, string>, labels: Record<s
   for (const it of l.items) for (const pc of itemPieces(it, l)) {
     const defines = itemDefines(it, l, params[it.part], pc.values);
     const size = Object.values(pc.values).filter((v) => typeof v === "number").join("-");
+    const picks = (KINDS[it.part]?.choices ?? []).map((c) => [c, String(pc.values[c.name] ?? c.initial)] as const);
+    const pickLabel = picks.map(([c, v]) => ` · ${c.options.find((o) => o[0] === v)?.[1] ?? v}`).join("");
+    const pickFile = picks.map(([, v]) => `_${v}`).join("");
     const cuts = CUTOUT_KEYS.reduce((n, k) => n + (Array.isArray(pc.values[k]) ? (pc.values[k] as number[]).filter((i) => !isClipCell(i, pc.len)).length : 0), 0);
     add({ key: `part|${it.part}|${defines.join("|")}`, kind: "part",
-      label: `${labels[it.part] ?? it.part}${size ? ` · ${size.replace(/-/g, " × ")}` : ""}${cuts ? ` · ${cuts} side cutout${cuts > 1 ? "s" : ""}` : ""}`,
-      file: files[it.part] ?? "", defines, filename: `${it.part}_${size || "default"}${cuts ? `_cut${CUTOUT_KEYS.map((k) => ((pc.values[k] as number[] | undefined) ?? []).join("")).join("-")}` : ""}` });
+      label: `${labels[it.part] ?? it.part}${size ? ` · ${size.replace(/-/g, " × ")}` : ""}${pickLabel}${cuts ? ` · ${cuts} side cutout${cuts > 1 ? "s" : ""}` : ""}`,
+      file: files[it.part] ?? "", defines, filename: `${it.part}_${size || "default"}${pickFile}${cuts ? `_cut${CUTOUT_KEYS.map((k) => ((pc.values[k] as number[] | undefined) ?? []).join("")).join("-")}` : ""}` });
   }
   return { lines: [...map.values()], screws: screwsOf(l, tiles).length };
 }
