@@ -10,6 +10,8 @@
 /*[Channel]*/
 // Length in Gridfinity units (42 mm each)
 Length_Units = 3; // [1:1:12]
+// Width in Gridfinity units (42 mm each)
+Width_Units = 1; // [1:1:4]
 // Height below the baseplate in Gridfinity height units (7 mm each)
 Height_Units = 6; // [2:2 units = 14 mm, 3:3 units = 21 mm, 4:4 units = 28 mm, 5:5 units = 35 mm, 6:6 units = 42 mm, 7:7 units = 49 mm, 8:8 units = 56 mm, 9:9 units = 63 mm, 10:10 units = 70 mm]
 
@@ -17,22 +19,24 @@ Height_Units = 6; // [2:2 units = 14 mm, 3:3 units = 21 mm, 4:4 units = 28 mm, 5
 Clip_Flare = 0; // [0:0.5:5]
 
 /*[Floor slots]*/
-// One slot through the floor in each Gridfinity unit, big enough to pass a Schuko plug.
-Floor_Slots = true;
-// Slot length along the channel in mm. At most 38, leaving a 4 mm rib between units.
-Slot_Length = 38; // [20:1:38]
-// Slot width across the channel in mm. A Schuko plug face is about 36.5 mm across.
-Slot_Width = 37; // [10:0.5:37.5]
+// Slots through the floor, one per unit: only in units between clips (clip units keep a full floor so the clips stay stiff), in every unit, or none.
+Floor_Slots = "between"; // [between:Between clips only, all:Every unit, none:No slots]
+// Slot length along the channel in mm. Capped to leave at least 4 mm of floor at each end of the unit.
+Slot_Length = 34; // [10:1:34]
+// Slot width across the channel in mm. Capped to leave at least 4 mm of floor along each wall; a 2-unit-wide channel fits a Schuko plug (about 36.5 mm).
+Slot_Width = 37; // [10:0.5:150]
 
 /*[Side cutouts]*/
-// Units (counted from 0 at the start) with a cutout in the left wall. Only units without a clip get one.
+// Units (counted from 0 at the start) with a cutout in the left wall. Only units without a clip get one. Click a side wall between clips in the preview to add or remove one.
 Cutouts_Left = [];
 // Units with a cutout in the right wall.
 Cutouts_Right = [];
-// Width of a cutout along the channel, in mm. Click a side wall between clips in the preview to add or remove one.
-Cutout_Width = 28; // [10:1:34]
-// Solid wall left between the floor and the bottom of a cutout, in mm.
-Cutout_Floor = 10; // [4:1:30]
+// Width of a cutout along the channel, in mm.
+Cutout_Width = 16; // [6:1:34]
+// Height of a cutout, measured down from the rim, in mm.
+Cutout_Height = 16; // [4:1:60]
+// Radius of the cutout's bottom corners, in mm.
+Cutout_Radius = 4; // [0:0.5:10]
 
 /*[Hidden]*/
 pitch = 42;          // Gridfinity cell
@@ -57,7 +61,8 @@ clip_top = plate_depth - 0.3;
 
 L = Length_Units;
 H = Height_Units * z_pitch;
-w0 = pitch / 2 - clearance;               // half outer width (20.75)
+W = Width_Units;
+w0 = W * pitch / 2 - clearance;           // half outer width (20.75 for one unit)
 wi = w0 - wall;                           // half inner width
 len = L * pitch - 2 * end_gap;
 flap_len = clip_len + 2 * slit_gap;
@@ -73,7 +78,7 @@ module u_profile() {
 
 // Clip tab on the right wall, root at z = H. Its outer face follows the socket.
 module clip_profile() {
-  xs = pitch / 2 - sock_top - clip_fit;   // straight part of the socket, less fit gap
+  xs = W * pitch / 2 - sock_top - clip_fit; // straight part of the socket, less fit gap
   h1 = sock_top;
   h3 = clip_top;
   h2 = h3 - 0.2;
@@ -104,31 +109,33 @@ module along_y(y, l) {
 // cells both get clips; 1 or 2 units have a clip on every cell.
 clip_cells = [for (i = [0 : L - 1]) if (i % 2 == 0 || i == L - 1) (i - (L - 1) / 2) * pitch];
 
-// Floor slots: one rounded-corner slot per unit, centred in it.
-slot_l = min(Slot_Length, pitch - 4);
-slot_w = min(Slot_Width, 2 * wi);
-slot_r = min(6, slot_w / 2 - 0.01);
+// Floor slots: one rounded-corner slot per unit, centred in it, with at least 4 mm of floor all round.
+slot_l = min(Slot_Length, pitch - 8);
+slot_w = min(Slot_Width, 2 * wi - 8);
+slot_r = min(6, slot_w / 2 - 0.01, slot_l / 2 - 0.01);
 cell_y = function(i) (i - (L - 1) / 2) * pitch;
+is_clip = function(i) i % 2 == 0 || i == L - 1;
 
 module rounded_rect(l, w, r, depth) {
   hull() for (sx = [-1, 1], sy = [-1, 1]) translate([sx * (w / 2 - r), sy * (l / 2 - r), 0]) cylinder(r = r, h = depth, center = true, $fn = 24);
 }
 
 module floor_slots() {
-  if (Floor_Slots) for (i = [0 : L - 1]) translate([0, cell_y(i), 0]) rounded_rect(slot_l, slot_w, slot_r, 2 * floor_t + 2);
+  if (Floor_Slots != "none")
+    for (i = [0 : L - 1]) if (Floor_Slots == "all" || !is_clip(i))
+      translate([0, cell_y(i), 0]) rounded_rect(slot_l, slot_w, slot_r, 2 * floor_t + 2);
 }
 
-// Side cutouts: a notch open at the rim, in units that have no clip.
-is_clip = function(i) i % 2 == 0 || i == L - 1;
+// Side cutouts: a notch down from the rim, with rounded bottom corners, in units that have no clip.
 cut_w = min(Cutout_Width, pitch - 8);
-cut_z = min(Cutout_Floor, H - 4);
+cut_h = min(Cutout_Height, H - floor_t - 3);
+cut_r = max(0.01, min(Cutout_Radius, cut_w / 2 - 0.01, cut_h - 0.01));
 module side_cutouts() {
   for (side = [[-1, Cutouts_Left], [1, Cutouts_Right]], i = side[1])
     if (i >= 0 && i < L && !is_clip(i))
       translate([side[0] * (w0 - wall / 2), cell_y(i), 0]) {
-        r = min(4, cut_w / 2);
-        hull() for (s = [-1, 1]) translate([0, s * (cut_w / 2 - r), cut_z + r]) rotate([0, 90, 0]) cylinder(r = r, h = wall + 2, center = true, $fn = 24);
-        translate([-(wall + 2) / 2, -cut_w / 2, cut_z + r]) cube([wall + 2, cut_w, H]);
+        hull() for (s = [-1, 1]) translate([0, s * (cut_w / 2 - cut_r), H - cut_h + cut_r]) rotate([0, 90, 0]) cylinder(r = cut_r, h = wall + 2, center = true, $fn = 24);
+        translate([-(wall + 2) / 2, -cut_w / 2, H - cut_h + cut_r]) cube([wall + 2, cut_w, cut_h]);
       }
 }
 

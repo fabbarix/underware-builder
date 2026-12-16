@@ -39,8 +39,8 @@ export const CHANNEL_SETTINGS: Setting[] = [
     help: "Gridfinity height units of 7 mm, measured from the baseplate down. The clips sit inside the baseplate." },
   { name: "Clip_Flare", label: "Clip flare (degrees)", initial: 0, choices: Array.from({ length: 11 }, (_, i) => [i / 2, i ? `${i / 2}°` : "0° (straight)"] as [number, string]),
     help: "How far the clips lean out to grip the baseplate. Above 0, slits free the wall under each clip so it springs on its own." },
-  { name: "Floor_Slots", label: "Floor slots", initial: true, choices: [[true, "One per unit, fits a Schuko plug"], [false, "None"]],
-    help: "A 38 × 37 mm slot through the floor of every unit, big enough to pass a Schuko plug. Side cutouts are added per channel: click a side wall between clips in the 3D view." },
+  { name: "Floor_Slots", label: "Floor slots", initial: "between", choices: [["between", "Between clips only"], ["all", "In every unit"], ["none", "None"]],
+    help: "A slot through the floor of each unit, leaving at least 4 mm of floor all round. Between clips only keeps a full floor under every clip so the walls stay stiff. A 2-unit-wide channel gets a slot wide enough for a Schuko plug. Side cutouts are added per channel: click a side wall between clips in the 3D view." },
 ]
 
 /** Gridfinity Extended baseplate settings applied to every tile. */
@@ -140,7 +140,8 @@ const jog = (pre: string): Kind => ({
 });
 
 export const KINDS: Record<string, Kind> = {
-  I_channel: { params: [["Length_Units", "Length (cells)", 3]], cells: (n) => rect(0, 0, 0, Math.max(1, n("Length_Units", 1)) - 1), stretch: "Length_Units" },
+  I_channel: { params: [["Length_Units", "Length (cells)", 3], ["Width_Units", "Width (cells)", 1]],
+    cells: (n) => rect(0, Math.max(1, n("Width_Units", 1)) - 1, 0, Math.max(1, n("Length_Units", 1)) - 1), stretch: "Length_Units" },
 };
 
 export const placeable = (partId: string) => partId in KINDS;
@@ -153,6 +154,8 @@ export function toPlan(it: Item, x: number, y: number): [number, number] {
   return [it.c + px, it.r + py];
 }
 
+/** Width of a channel in cells (its cells run from x = 0 to width - 1 in the part frame). */
+export const itemWidth = (it: Item) => Math.max(1, Math.round(Number(it.values.Width_Units ?? 1)));
 export const CUTOUT_KEYS = ["Cutouts_Left", "Cutouts_Right"] as const;
 /** Units of a channel piece that carry clips (as in models/I_channel.scad): no side cutout there. */
 export const isClipCell = (i: number, len: number) => i % 2 === 0 || i === len - 1;

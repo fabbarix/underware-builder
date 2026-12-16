@@ -130,7 +130,8 @@ viewer.onPick = (pt) => {
   if (!part || !("Cutouts_Left" in values)) return;
   const L = Number(values.Length_Units ?? 1);
   const i = Math.round(pt.y / 42 + (L - 1) / 2);
-  if (Math.abs(pt.x) < 17 || i < 0 || i >= L) return setStatus("Click the outside or inside of a side wall to add a cutout.");
+  const W = Number(values.Width_Units ?? 1);
+  if (Math.abs(pt.x) < W * 21 - 4 || i < 0 || i >= L) return setStatus("Click the outside or inside of a side wall to add a cutout.");
   const key = pt.x < 0 ? "Cutouts_Left" : "Cutouts_Right";
   const side = pt.x < 0 ? "left" : "right";
   if (isClipCell(i, L)) return setStatus(`Unit ${i + 1} holds a clip, so its walls stay solid. Pick a unit between clips.`, "error");

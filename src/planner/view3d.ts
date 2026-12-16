@@ -7,7 +7,7 @@
 // the desk from below and the picture matches the plan.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { PITCH, gridOf, itemDefines, itemPieces, tileDefines, tilesOf, toPlan, type Layout } from "./layout";
+import { PITCH, gridOf, itemDefines, itemPieces, itemWidth, tileDefines, tilesOf, toPlan, type Layout } from "./layout";
 import { parseStl, type PieceCache } from "./pieces";
 import { pickOn } from "../viewer";
 
@@ -48,10 +48,10 @@ export class Desk3D {
     if (import.meta.env.DEV) (window as unknown as { __desk3d: Desk3D }).__desk3d = this; // for browser tests
     const channels = () => this.content.children.flatMap((g) => g.children.filter((m) => m.userData.channel));
     pickOn(this.renderer.domElement, this.camera, channels, (hit) => {
-      const u = hit.object.userData as { itemId: string; offset: number; len: number };
+      const u = hit.object.userData as { itemId: string; offset: number; len: number; width: number };
       const p = hit.object.worldToLocal(hit.point.clone());
       const j = Math.round(p.y / PITCH + (u.len - 1) / 2);
-      if (Math.abs(p.x) < 17 || j < 0 || j >= u.len) return;
+      if (Math.abs(p.x) < u.width * 21 - 4 || j < 0 || j >= u.len) return;
       this.onWallPick?.(u.itemId, u.offset + j, p.x < 0 ? "left" : "right", j, u.len);
     });
     const loop = () => {
@@ -128,9 +128,9 @@ export class Desk3D {
         const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: new THREE.Color(this.colors[it.part] ?? "#5b4bc4"), roughness: 0.55 }));
         // part +Y ("forward") points up on the plan (world -Y), then turn clockwise as placed
         m.rotation.z = Math.PI - (it.rot * Math.PI) / 2;
-        const [cx, cy] = toPlan(it, 0, pc.offset + (pc.len - 1) / 2);
+        const [cx, cy] = toPlan(it, (itemWidth(it) - 1) / 2, pc.offset + (pc.len - 1) / 2);
         m.position.set(g.ox + (cx + 0.5) * PITCH, g.oy + (cy + 0.5) * PITCH, 0);
-        m.userData = { channel: true, itemId: it.id, offset: pc.offset, len: pc.len };
+        m.userData = { channel: true, itemId: it.id, offset: pc.offset, len: pc.len, width: itemWidth(it) };
         group.add(m);
       });
     }

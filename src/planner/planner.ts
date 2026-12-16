@@ -9,7 +9,7 @@ import { packPlates } from "./plates";
 import type { Value } from "../params";
 import type { CatalogPart } from "../protocol";
 import {
-  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, isClipCell, itemCells, itemPieces, maxRun, newLayout, toPlan,
+  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, isClipCell, itemCells, itemPieces, itemWidth, maxRun, newLayout, toPlan,
   parseLayout, placeable, tilesOf, uid, type Block, type Item, type Layout, type Setting,
 } from "./layout";
 
@@ -988,8 +988,9 @@ export class Planner {
     if (stretch) {
       const mm = ([c, r]: [number, number]) => [g.ox + (c + 0.5) * PITCH, g.oy + (r + 0.5) * PITCH];
       // Side cutouts, as a pale bar along the wall.
+      const W = itemWidth(it);
       for (const pc of itemPieces(it, this.layout))
-        for (const [k, sx] of [["Cutouts_Left", -0.4], ["Cutouts_Right", 0.4]] as const) {
+        for (const [k, sx] of [["Cutouts_Left", -0.4], ["Cutouts_Right", W - 0.6]] as const) {
           const v = pc.values[k];
           if (!Array.isArray(v)) continue;
           for (const j of v) {
@@ -1000,13 +1001,13 @@ export class Planner {
         }
       // Where a channel longer than the bed is split into printed pieces.
       for (const pc of itemPieces(it, this.layout).slice(1)) {
-        const [x1, y1] = mm(toPlan(it, -0.5, pc.offset - 0.5)), [x2, y2] = mm(toPlan(it, 0.5, pc.offset - 0.5));
+        const [x1, y1] = mm(toPlan(it, -0.5, pc.offset - 0.5)), [x2, y2] = mm(toPlan(it, W - 0.5, pc.offset - 0.5));
         grp.append(svg("line", { x1, y1, x2, y2, class: "split" }));
       }
       if (cls.includes("sel")) {
         const len = Number(it.values[stretch] ?? 1);
         for (const [end, y] of [["start", -0.5], ["end", len - 0.5]] as const) {
-          const [hx, hy] = mm(toPlan(it, 0, y));
+          const [hx, hy] = mm(toPlan(it, (W - 1) / 2, y));
           const h = svg("g", { class: "handle", transform: `translate(${hx} ${hy})` });
           h.dataset.handle = end;
           h.dataset.item = it.id;
