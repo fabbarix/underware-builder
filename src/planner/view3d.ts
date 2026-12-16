@@ -104,14 +104,15 @@ export class Desk3D {
     const jobs: (() => Promise<void>)[] = [];
     let plateH = 4.65;
     // Slightly see-through, so the channel clips show inside the sockets.
-    const plateMat = new THREE.MeshStandardMaterial({ color: 0x5f6b7a, roughness: 0.6, transparent: true, opacity: 0.6, depthWrite: false });
+    const plateMat = new THREE.MeshStandardMaterial({ color: 0x7d8796, roughness: 0.6, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide });
     const tileMeshes: THREE.Mesh[] = [];
     for (const t of tiles) {
       jobs.push(async () => {
         const geo = parseStl(await this.cache.get({ file: "gridfinity_baseplate.scad", defines: tileDefines(t, l) }));
         const bb = geo.boundingBox!;
         plateH = bb.max.z - bb.min.z;
-        geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -bb.max.z); // top (socket side) at z = 0
+        // Desk side (z = 0 in the STL) against the desk once flipped, sockets facing down.
+        geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -bb.min.z);
         const m = new THREE.Mesh(geo, plateMat);
         m.rotation.x = Math.PI; // sockets face down; the plate's +Y becomes plan up
         m.position.set(g.ox + (t.c0 + t.cols / 2) * PITCH, g.oy + (t.r0 + t.rows / 2) * PITCH, 0);
