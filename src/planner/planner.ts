@@ -3,10 +3,13 @@
 import { FIELD_HINTS, hidePopovers, infoButton } from "../illustrations";
 import { deflateSync, inflateSync, strFromU8, strToU8, zipSync } from "fflate";
 import type { Engine } from "../engine";
+import { PieceCache, showPiece, type PieceRef } from "./pieces";
+import { Desk3D } from "./view3d";
+import { packPlates } from "./plates";
 import type { Value } from "../params";
 import type { CatalogPart } from "../protocol";
 import {
-  BED_PRESETS, CHANNEL_SETTINGS, KINDS, PITCH, PLATE_SETTINGS, bomOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, itemCells, newLayout,
+  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, itemCells, newLayout,
   parseLayout, placeable, tilesOf, uid, type Block, type Item, type Layout, type Setting,
 } from "./layout";
 
@@ -51,7 +54,12 @@ export class Planner {
   private side: HTMLElement;
   private stage: HTMLElement;
   private svgEl: SVGSVGElement;
-  private layers: Record<"desk" | "cells" | "blocks" | "items" | "ghost", SVGGElement>;
+  private layers: Record<"desk" | "cells" | "blocks" | "items" | "marks" | "ghost", SVGGElement>;
+  private cache: PieceCache;
+  private view3d: Desk3D | null = null;
+  private host3d!: HTMLElement;
+  private mode: "plan" | "3d" = "plan";
+  private legend!: HTMLElement;
   private view = { x: 0, y: 0, scale: 1 };
   private drag: null | { mode: "paint" | "erase" | "block" | "move" | "pan"; x0: number; y0: number; id?: string; dc?: number; dr?: number; sx?: number; sy?: number; snapshot?: string } = null;
   private statusEl: HTMLElement;
@@ -72,14 +80,26 @@ export class Planner {
     this.stage = el("section", { className: "planner-stage" });
     this.svgEl = svg("svg", { class: "planner-svg" });
     this.layers = {
-      desk: svg("g"), cells: svg("g"), blocks: svg("g"), items: svg("g"), ghost: svg("g", { "pointer-events": "none" }),
+      desk: svg("g"), cells: svg("g"), blocks: svg("g"), items: svg("g"), marks: svg("g", { "pointer-events": "none", class: "marks" }), ghost: svg("g", { "pointer-events": "none" }),
     };
-    this.svgEl.append(this.layers.desk, this.layers.cells, this.layers.blocks, this.layers.items, this.layers.ghost);
+    this.svgEl.append(this.layers.desk, this.layers.cells, this.layers.blocks, this.layers.items, this.layers.marks, this.layers.ghost);
+    this.cache = new PieceCache(deps.engine);
     this.statusEl = el("div", { className: "status planner-status" });
     this.statusEl.hidden = true;
     const hint = el("div", { className: "planner-hint" });
     hint.innerHTML = "Drag to paint · <kbd>R</kbd> rotate · <kbd>Del</kbd> delete · <kbd>Ctrl Z</kbd> undo · scroll to zoom · drag with right button to pan";
-    this.stage.append(this.svgEl, this.statusEl, hint);
+    // Plan / 3D switch and the 3D view
+    this.host3d = el("div", { className: "planner-3d" });
+    this.host3d.hidden = true;
+    const modeBtn = (m: "plan" | "3d", label: string) => {
+      const b = el("button", { type: "button", className: `seg${m === "plan" ? " on" : ""}` }, label);
+      b.dataset.mode = m;
+      b.onclick = () => this.setMode(m);
+      return b;
+    };
+    const switcher = el("div", { className: "view-switch", role: "group", "aria-label": "View" }, modeBtn("plan", "Plan"), modeBtn("3d", "3D"));
+    this.legend = el("div", { className: "planner-legend" });
+    this.stage.append(this.svgEl, this.host3d, switcher, this.statusEl, this.legend, hint);
     host.replaceChildren(this.side, this.stage);
 
     this.buildSide();
@@ -228,6 +248,14 @@ export class Planner {
     this.sections.problems = el("div");
     const exportBtn = el("button", { type: "button", className: "primary" }, "Download all STLs (.zip)");
     exportBtn.onclick = () => void this.exportZip(exportBtn);
+    const packSel = el("select", { className: "pack-select" },
+      el("option", { value: "parts" }, "One STL per part"),
+      el("option", { value: "plates" }, "Full print plates for my bed"));
+    packSel.value = localStorage.getItem(PACK_KEY) === "plates" ? "plates" : "parts";
+    packSel.onchange = () => localStorage.setItem(PACK_KEY, packSel.value);
+    this.packSel = packSel;
+    const packField = el("label", { className: "pfield" }, el("span", {}, "Files in the zip"), packSel,
+      el("span", { className: "help" }, "Full plates fill the printer bed set above with as many pieces as fit, all copies included."));
     const saveBtn = el("button", { type: "button" }, "Save plan");
     saveBtn.onclick = () => download(strToU8(JSON.stringify(this.layout, null, 2)), "desk-plan.json", "application/json");
     const openInp = el("input", { type: "file", accept: ".json,application/json" });
@@ -273,6 +301,7 @@ export class Planner {
     const out = el("section", { className: "psec" },
       cardHead("Parts list", "5"),
       this.sections.problems, this.sections.bom,
+      packField,
       el("div", { className: "prow wrap" }, exportBtn),
       el("div", { className: "prow wrap" }, saveBtn, openBtn, linkBtn, newBtn, openInp),
     );
@@ -285,6 +314,7 @@ export class Planner {
     this.renderSettings();
   }
 
+  private packSel!: HTMLSelectElement;
   private bedSelect!: HTMLSelectElement;
   private bedPicker() {
     const sel = el("select", { className: "bed-select" });
@@ -304,7 +334,9 @@ export class Planner {
   private syncBedSelect() {
     if (!this.bedSelect) return;
     const { w, d } = this.layout.bed;
-    const i = BED_PRESETS.findIndex((b) => b.w === w && b.d === d);
+    // Several printers share a bed size: keep the one the person picked when it still matches.
+    const cur = BED_PRESETS[Number(this.bedSelect.value)];
+    const i = this.bedSelect.value && cur?.w === w && cur.d === d ? Number(this.bedSelect.value) : BED_PRESETS.findIndex((b) => b.w === w && b.d === d);
     this.bedSelect.value = i < 0 ? "" : String(i);
   }
 
@@ -320,6 +352,7 @@ export class Planner {
         if (JSON.stringify(v) === JSON.stringify(s.initial)) delete store[s.name];
         else store[s.name] = v;
         this.commit();
+        if (s.name === "Joiner") this.renderSettings();
       };
       let input: HTMLElement;
       if (typeof s.initial === "boolean") {
@@ -328,8 +361,8 @@ export class Planner {
         return el("label", { className: "pfield check" }, cb, el("span", {}, s.label));
       } else if (s.choices) {
         const sel = el("select");
-        for (const [v, label] of s.choices) sel.append(el("option", { value: String(v), selected: v === cur }, label));
-        sel.onchange = () => set(Number(sel.value));
+        for (const [i, [v, label]] of s.choices.entries()) sel.append(el("option", { value: String(i), selected: v === cur }, label));
+        sel.onchange = () => set(s.choices![Number(sel.value)][0]);
         input = sel;
       } else if (s.options) {
         const sel = el("select");
@@ -351,7 +384,7 @@ export class Planner {
       const f = el("div", { className: "pfield" }, head);
       if (draw) {
         const fig = el("figure", { className: "figure" }, draw(cur));
-        input.addEventListener("change", () => fig.replaceChildren(draw(Number((input as HTMLSelectElement).value))));
+        input.addEventListener("change", () => fig.replaceChildren(draw(g.channel[s.name] ?? s.initial)));
         f.append(fig);
       }
       f.append(input);
@@ -360,7 +393,12 @@ export class Planner {
     host.append(el("h4", {}, "Channels"));
     for (const s of CHANNEL_SETTINGS) host.append(field(s, g.channel));
     host.append(el("h4", {}, "Baseplate"));
-    for (const s of PLATE_SETTINGS) host.append(field(s, g.plate));
+    const joiner = joinerOf(this.layout);
+    for (const s of PLATE_SETTINGS) {
+      if (s.when && !s.when.includes(joiner)) continue;
+      const cur = s.name === "Joiner" ? { ...g.plate, Joiner: joiner } : g.plate;
+      host.append(field(s, s.name === "Joiner" ? new Proxy(cur, { set: (_t, k, v) => { g.plate[k as string] = v; delete g.plate.Connector_Clip_Enabled; return true; }, deleteProperty: (_t, k) => { delete g.plate[k as string]; delete g.plate.Connector_Clip_Enabled; return true; } }) : cur));
+    }
   }
 
   private setTool(t: Tool) {
@@ -443,10 +481,29 @@ export class Planner {
       host.append(el("p", { className: "help" }, "Paint some cells and place channels to see what to print."));
       return;
     }
-    const table = el("table", { className: "bom" });
-    for (const line of lines) table.append(el("tr", {}, el("td", { className: "qty" }, line.key === "clips" ? "" : `${line.qty}×`), el("td", {}, line.label)));
+    const list = el("ul", { className: "bom-list" });
+    for (const line of lines) {
+      const printable = !!line.file;
+      const ref: PieceRef = { file: line.file, defines: line.defines };
+      const img = el("img", { alt: "", className: "bom-img" });
+      const thumb = el("span", { className: "bom-thumb loading" }, img);
+      if (printable)
+        this.cache.thumb(ref).then((url) => { img.src = url; thumb.classList.remove("loading"); }).catch(() => thumb.classList.replace("loading", "failed"));
+      else {
+        thumb.classList.replace("loading", "none");
+        thumb.append(svg("svg", { viewBox: "-6 -6 12 12", class: "legend-icon joiner peg" }));
+        (thumb.lastChild as SVGSVGElement).append(svg("circle", { cx: 0, cy: 0, r: 3 }));
+      }
+      const qty = line.printOne ? `print ${line.qty}` : `${line.qty}×`;
+      const body = el("span", { className: "bom-text" }, el("span", { className: "bom-label" }, line.label), el("span", { className: "bom-qty" }, qty));
+      const row = printable
+        ? el("button", { type: "button", className: "bom-row", title: "Show in 3D" }, thumb, body)
+        : el("div", { className: "bom-row static" }, thumb, body);
+      if (printable) (row as HTMLButtonElement).onclick = () => void showPiece(this.cache, ref, line.label, qty);
+      list.append(el("li", {}, row));
+    }
     const cells = this.layout.cells.length;
-    host.append(table, el("p", { className: "help" }, `${cells} cells (${((cells * PITCH * PITCH) / 1e6).toFixed(2)} m²), ${screws} screws to fix the plates.`));
+    host.append(list, el("p", { className: "help" }, `${cells} cells (${((cells * PITCH * PITCH) / 1e6).toFixed(2)} m²), ${screws} screws to fix the plates. Click a piece to see it in 3D.`));
   }
 
   private renderProblems() {
@@ -716,8 +773,87 @@ export class Planner {
     this.renderCells();
     this.renderBlocks();
     this.renderItems();
+    this.renderMarks();
     this.renderSide();
     this.setTool(this.tool);
+    this.schedule3d();
+  }
+
+  // ------------------------------------------------------------ screws and joiners on the plan
+  private renderMarks() {
+    const L = this.layers.marks;
+    L.replaceChildren();
+    const g = gridOf(this.layout);
+    for (const { x, y } of screwsOf(this.layout)) {
+      L.append(svg("circle", { cx: x, cy: y, r: 2.6, class: "screw" }));
+      L.append(svg("path", { d: `M${x - 1.5} ${y}h3M${x} ${y - 1.5}v3`, class: "screw-x" }));
+    }
+    const joiner = joinerOf(this.layout);
+    if (joiner === "peg" || joiner === "biscuit")
+      for (const pg of jointsOf(this.layout)) {
+        // drawn across the seam (x), as seen from below
+        const grp = svg("g", { transform: `translate(${pg.x} ${pg.y})${pg.dir === "h" ? " rotate(90)" : ""}`, class: `joiner ${joiner}` });
+        grp.append(joiner === "peg" ? svg("rect", { x: -4.5, y: -1.3, width: 9, height: 2.6, rx: 1.3 }) : svg("rect", { x: -5.7, y: -1.6, width: 11.4, height: 3.2, rx: 1.6 }));
+        L.append(grp);
+      }
+    else if (joiner !== "none")
+      for (const sm of seamsOf(this.layout)) {
+        // midpoint of the shared cell edge; shapes are drawn across a vertical seam, then turned
+        const x = g.ox + (sm.c + (sm.dir === "v" ? 1 : 0.5)) * PITCH, y = g.oy + (sm.r + (sm.dir === "h" ? 1 : 0.5)) * PITCH;
+        const grp = svg("g", { transform: `translate(${x} ${y})${sm.dir === "h" ? " rotate(90)" : ""}`, class: `joiner ${joiner}` });
+        grp.append(svg("path", { d: "M-5 -4 L0 -1.4 L5 -4 L5 4 L0 1.4 L-5 4 Z" }));
+        L.append(grp);
+      }
+    this.renderLegend(joiner);
+  }
+
+  private renderLegend(joiner: ReturnType<typeof joinerOf>) {
+    const icon = (cls: string, shape: SVGElement) => {
+      const s2 = svg("svg", { viewBox: "-6 -6 12 12", class: `legend-icon ${cls}` });
+      s2.append(shape);
+      return s2;
+    };
+    const items: HTMLElement[] = [];
+    if (screwsOf(this.layout).length) {
+      const g2 = svg("g", { class: "screw-icon" });
+      g2.append(svg("circle", { cx: 0, cy: 0, r: 3.2, class: "screw" }), svg("path", { d: "M-2 0h4M0 -2v4", class: "screw-x" }));
+      items.push(el("span", {}, icon("", g2), "Screw hole"));
+    }
+    if (joiner === "peg" || joiner === "biscuit" ? jointsOf(this.layout).length : joiner !== "none" && seamsOf(this.layout).length) {
+      const shape = joiner === "biscuit" ? svg("rect", { x: -5.7, y: -1.8, width: 11.4, height: 3.6, rx: 1.8 })
+        : joiner === "butterfly" ? svg("path", { d: "M-5 -4 L0 -1.4 L5 -4 L5 4 L0 1.4 L-5 4 Z" }) : svg("rect", { x: -5, y: -1.5, width: 10, height: 3, rx: 1.5 });
+      items.push(el("span", {}, icon(`joiner ${joiner}`, shape), JOINER_LABELS[joiner]));
+    }
+    this.legend.replaceChildren(...items);
+    this.legend.hidden = !items.length || this.mode === "3d";
+  }
+
+  // ------------------------------------------------------------ 3D view
+  private setMode(m: "plan" | "3d") {
+    this.mode = m;
+    for (const b of this.stage.querySelectorAll<HTMLButtonElement>(".view-switch .seg")) b.classList.toggle("on", b.dataset.mode === m);
+    this.svgEl.style.display = m === "3d" ? "none" : "";
+    this.host3d.hidden = m !== "3d";
+    this.stage.classList.toggle("is-3d", m === "3d");
+    this.legend.hidden = m === "3d" || !this.legend.childElementCount;
+    if (m === "3d" && !this.view3d) this.view3d = new Desk3D(this.host3d, this.cache, this.color, this.files, this.params);
+    this.view3d?.setActive(m === "3d");
+    if (m === "3d") this.refresh3d();
+  }
+
+  private t3d = 0;
+  private schedule3d() {
+    if (this.mode !== "3d") return;
+    clearTimeout(this.t3d);
+    this.t3d = window.setTimeout(() => this.refresh3d(), 400);
+  }
+
+  private refresh3d() {
+    if (!this.view3d) return;
+    void this.view3d.show(this.layout, (done, total) => {
+      if (done < total) this.flash(`Building 3D view: ${done} of ${total} pieces…`, "busy");
+      else this.statusEl.hidden = true;
+    });
   }
 
   private renderDesk() {
@@ -830,13 +966,37 @@ export class Planner {
     btn.disabled = true;
     const files: Record<string, Uint8Array> = {};
     const bom: string[] = ["Underware desk plan, Gridfinity 42 mm", ""];
+    const plates = this.packSel.value === "plates";
+    const pieces: { label: string; stl: ArrayBuffer; qty: number }[] = [];
     try {
       for (const [i, line] of lines.entries()) {
         this.flash(`Rendering ${i + 1} of ${lines.length}: ${line.label}…`, "busy");
-        const res = await this.deps.engine.render(line.file, "binstl", line.defines);
-        const name = `${line.kind === "plate" ? "baseplates" : "channels"}/${line.filename.replace(/[^A-Za-z0-9_.-]+/g, "_")}${line.key === "clips" ? "" : `_x${line.qty}`}.stl`;
-        files[name] = new Uint8Array(res.data);
-        bom.push(`${line.key === "clips" ? "" : `${line.qty} x `}${line.label}  ->  ${name}`);
+        if (!line.file) {
+          bom.push(`${line.qty} x ${line.label}`);
+          continue;
+        }
+        const data = await this.cache.get({ file: line.file, defines: line.defines });
+        if (plates) {
+          pieces.push({ label: line.label, stl: data, qty: line.qty });
+          bom.push(`${line.printOne ? `print ${line.qty}: ` : `${line.qty} x `}${line.label}`);
+          continue;
+        }
+        const name = `${line.kind === "plate" ? "baseplates" : "channels"}/${line.filename.replace(/[^A-Za-z0-9_.-]+/g, "_")}${line.printOne ? `_print${line.qty}` : `_x${line.qty}`}.stl`;
+        files[name] = new Uint8Array(data);
+        bom.push(`${line.printOne ? `print ${line.qty}: ` : `${line.qty} x `}${line.label}  ->  ${name}`);
+      }
+      let count = Object.keys(files).length;
+      if (plates) {
+        this.flash("Arranging pieces on print plates…", "busy");
+        const { w, d } = this.layout.bed;
+        const packed = packPlates(pieces, w, d);
+        bom.push("", `Print plates for a ${w} x ${d} mm bed:`);
+        for (const [i, pl] of packed.entries()) {
+          const name = `plates/plate_${String(i + 1).padStart(2, "0")}.stl`;
+          files[name] = pl.stl;
+          bom.push(`${name}: ${pl.contents.join(", ")}${pl.oversize ? "  (larger than the bed!)" : ""}`);
+        }
+        count = packed.length;
       }
       const { screws } = bomOf(this.layout, this.files, this.labels, this.params);
       bom.push("", `${screws} screws (countersunk, about 4 mm) to fix the baseplates under the desk.`);
@@ -844,7 +1004,7 @@ export class Planner {
       files["parts-list.txt"] = strToU8(bom.join("\n") + "\n");
       files["desk-plan.json"] = strToU8(JSON.stringify(this.layout, null, 2));
       download(zipSync(files, { level: 6 }), "underware-desk.zip", "application/zip");
-      this.flash(`Exported ${lines.length} STL files.`);
+      this.flash(plates ? `Exported ${count} print plates.` : `Exported ${count} STL files.`);
     } catch (e) {
       this.flash(`Export failed: ${(e as Error).message}`, "error");
     } finally {
@@ -853,6 +1013,7 @@ export class Planner {
   }
 }
 
+const PACK_KEY = "underware-pack";
 const snap = (v: number) => Math.round(v / 5) * 5;
 
 function download(data: Uint8Array, name: string, mime: string) {
