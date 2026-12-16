@@ -9,7 +9,7 @@ import { packPlates } from "./plates";
 import type { Value } from "../params";
 import type { CatalogPart } from "../protocol";
 import {
-  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, itemCells, itemPieces, maxRun, newLayout, toPlan,
+  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, isClipCell, itemCells, itemPieces, maxRun, newLayout, toPlan,
   parseLayout, placeable, tilesOf, uid, type Block, type Item, type Layout, type Setting,
 } from "./layout";
 
@@ -101,7 +101,8 @@ export class Planner {
     };
     const switcher = el("div", { className: "view-switch", role: "group", "aria-label": "View" }, modeBtn("plan", "Plan"), modeBtn("3d", "3D"));
     this.legend = el("div", { className: "planner-legend" });
-    this.stage.append(this.svgEl, this.host3d, switcher, this.statusEl, this.legend, hint);
+    const hint3d = el("div", { className: "planner-hint hint-3d" }, "Click a channel's side wall between clips to add or remove a cutout · drag to orbit · scroll to zoom");
+    this.stage.append(this.svgEl, this.host3d, switcher, this.statusEl, this.legend, hint, hint3d);
     host.replaceChildren(this.side, this.stage);
 
     this.buildSide();
@@ -854,9 +855,27 @@ export class Planner {
     this.host3d.hidden = m !== "3d";
     this.stage.classList.toggle("is-3d", m === "3d");
     this.legend.hidden = m === "3d" || !this.legend.childElementCount;
-    if (m === "3d" && !this.view3d) this.view3d = new Desk3D(this.host3d, this.cache, this.color, this.files, this.params);
+    if (m === "3d" && !this.view3d) {
+      this.view3d = new Desk3D(this.host3d, this.cache, this.color, this.files, this.params);
+      this.view3d.onWallPick = (id, unit, side, pu, plen) => this.toggleCutout(id, unit, side, pu, plen);
+    }
     this.view3d?.setActive(m === "3d");
     if (m === "3d") this.refresh3d();
+  }
+
+  /** Add or remove a side cutout where a channel's wall was clicked in the 3D view. */
+  private toggleCutout(id: string, unit: number, side: "left" | "right", pieceUnit: number, pieceLen: number) {
+    const it = this.layout.items.find((i) => i.id === id);
+    if (!it) return;
+    if (isClipCell(pieceUnit, pieceLen)) return this.flash(`Unit ${unit + 1} of this channel holds a clip, so its walls stay solid. Click a unit between clips.`, "error");
+    const key = side === "left" ? "Cutouts_Left" : "Cutouts_Right";
+    const cur = Array.isArray(it.values[key]) ? (it.values[key] as number[]) : [];
+    const on = !cur.includes(unit);
+    this.checkpoint();
+    it.values[key] = on ? [...cur, unit].sort((a, b) => a - b) : cur.filter((x) => x !== unit);
+    this.selected = { kind: "item", id };
+    this.commit();
+    this.flash(`${on ? "Added" : "Removed"} a cutout in the ${side} wall of unit ${unit + 1}.`);
   }
 
   private t3d = 0;
@@ -968,6 +987,17 @@ export class Planner {
     const stretch = KINDS[it.part]?.stretch;
     if (stretch) {
       const mm = ([c, r]: [number, number]) => [g.ox + (c + 0.5) * PITCH, g.oy + (r + 0.5) * PITCH];
+      // Side cutouts, as a pale bar along the wall.
+      for (const pc of itemPieces(it, this.layout))
+        for (const [k, sx] of [["Cutouts_Left", -0.4], ["Cutouts_Right", 0.4]] as const) {
+          const v = pc.values[k];
+          if (!Array.isArray(v)) continue;
+          for (const j of v) {
+            if (j < 0 || j >= pc.len || isClipCell(j, pc.len)) continue;
+            const [x1, y1] = mm(toPlan(it, sx, pc.offset + j - 0.33)), [x2, y2] = mm(toPlan(it, sx, pc.offset + j + 0.33));
+            grp.append(svg("line", { x1, y1, x2, y2, class: "cutout" }));
+          }
+        }
       // Where a channel longer than the bed is split into printed pieces.
       for (const pc of itemPieces(it, this.layout).slice(1)) {
         const [x1, y1] = mm(toPlan(it, -0.5, pc.offset - 0.5)), [x2, y2] = mm(toPlan(it, 0.5, pc.offset - 0.5));

@@ -16,15 +16,23 @@ Height_Units = 6; // [2:2 units = 14 mm, 3:3 units = 21 mm, 4:4 units = 28 mm, 5
 // Outward lean of the clips in degrees. 0 = straight clips, no slits.
 Clip_Flare = 0; // [0:0.5:5]
 
-/*[Slots]*/
-// Where slots are cut through the channel, for cables to leave it or to save filament.
-Slot_Face = "sides"; // [sides:Side walls, floor:Floor, both:Side walls and floor, none:No slots]
-// Slots in each Gridfinity unit. 0 = no slots.
-Slots_Per_Unit = 1; // [0:1:2]
-// Length of a slot along the channel, in mm.
-Slot_Length = 28; // [10:1:34]
-// Height of a slot in mm (rounded ends). Side slots shrink to keep the wall under the clips solid.
-Slot_Width = 10; // [4:1:16]
+/*[Floor slots]*/
+// One slot through the floor in each Gridfinity unit, big enough to pass a Schuko plug.
+Floor_Slots = true;
+// Slot length along the channel in mm. At most 38, leaving a 4 mm rib between units.
+Slot_Length = 38; // [20:1:38]
+// Slot width across the channel in mm. A Schuko plug face is about 36.5 mm across.
+Slot_Width = 37; // [10:0.5:37.5]
+
+/*[Side cutouts]*/
+// Units (counted from 0 at the start) with a cutout in the left wall. Only units without a clip get one.
+Cutouts_Left = [];
+// Units with a cutout in the right wall.
+Cutouts_Right = [];
+// Width of a cutout along the channel, in mm. Click a side wall between clips in the preview to add or remove one.
+Cutout_Width = 28; // [10:1:34]
+// Solid wall left between the floor and the bottom of a cutout, in mm.
+Cutout_Floor = 10; // [4:1:30]
 
 /*[Hidden]*/
 pitch = 42;          // Gridfinity cell
@@ -96,36 +104,39 @@ module along_y(y, l) {
 // cells both get clips; 1 or 2 units have a clip on every cell.
 clip_cells = [for (i = [0 : L - 1]) if (i % 2 == 0 || i == L - 1) (i - (L - 1) / 2) * pitch];
 
-// Slots: centred in each of the Slots_Per_Unit parts of every unit, with at least
-// 7 mm of solid wall between them. Side slots stay 3 mm above the floor and well
-// below the clips (6 mm under the rim, or 3 mm under the slits of a flared clip),
-// so the wall that carries the clips stays stiff.
-slot_n = Slots_Per_Unit;
-slot_l = min(Slot_Length, pitch / max(1, slot_n) - 7);
-side_lo = floor_t + bottom_chamfer + 2;
-side_hi = Clip_Flare > 0 ? H - slit_depth - 3 : H - 6;
-side_w = min(Slot_Width, side_hi - side_lo);
-floor_w = min(Slot_Width, 2 * wi - 8);
-slot_ys = [for (i = [0 : L - 1], k = [0 : max(0, slot_n - 1)]) (i - (L - 1) / 2) * pitch + (k + 0.5 - slot_n / 2) * pitch / max(1, slot_n)];
+// Floor slots: one rounded-corner slot per unit, centred in it.
+slot_l = min(Slot_Length, pitch - 4);
+slot_w = min(Slot_Width, 2 * wi);
+slot_r = min(6, slot_w / 2 - 0.01);
+cell_y = function(i) (i - (L - 1) / 2) * pitch;
 
-// Stadium slot, length along Y, width along the second axis, cut along the third.
-module slot_shape(l, w, depth) {
-  hull() for (s = [-1, 1]) translate([0, s * (l - w) / 2, 0]) cylinder(d = w, h = depth, center = true, $fn = 32);
+module rounded_rect(l, w, r, depth) {
+  hull() for (sx = [-1, 1], sy = [-1, 1]) translate([sx * (w / 2 - r), sy * (l / 2 - r), 0]) cylinder(r = r, h = depth, center = true, $fn = 24);
 }
 
-module slots() {
-  if (slot_n > 0 && Slot_Face != "none") {
-    if ((Slot_Face == "sides" || Slot_Face == "both") && side_w >= 4)
-      for (y = slot_ys) translate([0, y, (side_lo + side_hi) / 2]) rotate([0, 90, 0]) slot_shape(slot_l, side_w, 2 * w0 + 2);
-    if ((Slot_Face == "floor" || Slot_Face == "both") && floor_w >= 4)
-      for (y = slot_ys) translate([0, y, 0]) slot_shape(slot_l, floor_w, 2 * floor_t + 2);
-  }
+module floor_slots() {
+  if (Floor_Slots) for (i = [0 : L - 1]) translate([0, cell_y(i), 0]) rounded_rect(slot_l, slot_w, slot_r, 2 * floor_t + 2);
+}
+
+// Side cutouts: a notch open at the rim, in units that have no clip.
+is_clip = function(i) i % 2 == 0 || i == L - 1;
+cut_w = min(Cutout_Width, pitch - 8);
+cut_z = min(Cutout_Floor, H - 4);
+module side_cutouts() {
+  for (side = [[-1, Cutouts_Left], [1, Cutouts_Right]], i = side[1])
+    if (i >= 0 && i < L && !is_clip(i))
+      translate([side[0] * (w0 - wall / 2), cell_y(i), 0]) {
+        r = min(4, cut_w / 2);
+        hull() for (s = [-1, 1]) translate([0, s * (cut_w / 2 - r), cut_z + r]) rotate([0, 90, 0]) cylinder(r = r, h = wall + 2, center = true, $fn = 24);
+        translate([-(wall + 2) / 2, -cut_w / 2, cut_z + r]) cube([wall + 2, cut_w, H]);
+      }
 }
 
 module channel() {
   difference() {
     along_y(0, len) u_profile();
-    slots();
+    floor_slots();
+    side_cutouts();
     if (Clip_Flare > 0)
       for (y = clip_cells, s = [-1, 1])
         mirror([s < 0 ? 1 : 0, 0, 0])

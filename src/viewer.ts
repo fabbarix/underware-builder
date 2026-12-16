@@ -12,6 +12,8 @@ export class Viewer {
   private material = new THREE.MeshStandardMaterial({ color: 0x6a5acd, roughness: 0.55, metalness: 0.05, flatShading: false });
   private needsRender = true;
   private hasFramed = false;
+  /** Called with the point (part coordinates) and face normal of a click on the part, not a drag. */
+  onPick: ((point: THREE.Vector3, normal: THREE.Vector3) => void) | null = null;
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -38,6 +40,10 @@ export class Viewer {
 
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
+    if (import.meta.env.DEV) (window as unknown as { __viewer: Viewer }).__viewer = this; // for browser tests
+    pickOn(this.renderer.domElement, this.camera, () => (this.mesh ? [this.mesh] : []), (hit) => {
+      if (this.onPick && hit.face) this.onPick(hit.point.clone(), hit.face.normal.clone());
+    });
     const loop = () => {
       requestAnimationFrame(loop);
       if (this.controls.update() || this.needsRender) {
@@ -116,4 +122,19 @@ export class Viewer {
   resetFraming() {
     this.hasFramed = false;
   }
+}
+
+/** Calls back with the first hit when the canvas is clicked without dragging (orbit drags are ignored). */
+export function pickOn(canvas: HTMLCanvasElement, camera: THREE.Camera, targets: () => THREE.Object3D[], cb: (hit: THREE.Intersection) => void) {
+  let down: { x: number; y: number } | null = null;
+  canvas.addEventListener("pointerdown", (e) => (down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null));
+  canvas.addEventListener("pointerup", (e) => {
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+    down = null;
+    const r = canvas.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    const hit = ray.intersectObjects(targets(), false)[0];
+    if (hit) cb(hit);
+  });
 }

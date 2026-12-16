@@ -87,10 +87,12 @@ export const FIELD_HINTS: Record<string, FieldHint> = {
     drawCaption: (v) => (v > 0 ? "Slits free the wall under each clip" : "Straight clips, solid walls"),
     note: "The drawing is a section of the channel, with the lean exaggerated 3 times so small angles show.",
   },
-  Slot_Face: { label: "Slots" },
-  Slots_Per_Unit: { label: "Slots per unit", stepper: true },
-  Slot_Length: { label: "Slot length", unit: " mm", note: "Capped so at least 7 mm of solid wall stays between slots." },
-  Slot_Width: { label: "Slot height", unit: " mm", note: "Side slots stay 3 mm above the floor and clear of the clips, and shrink to fit if needed." },
+  Slot_Length: { label: "Slot length", unit: " mm" },
+  Slot_Width: { label: "Slot width", unit: " mm", note: "A Schuko plug face is about 36.5 mm across." },
+  Cutout_Width: { label: "Cutout width", unit: " mm", note: "To add or remove a cutout, click a side wall between clips in the 3D preview." },
+  Cutout_Floor: { label: "Wall under a cutout", unit: " mm" },
+  Cutouts_Left: { label: "Left wall cutouts", note: "Easier: click a side wall between clips in the 3D view to add or remove a cutout." },
+  Cutouts_Right: { label: "Right wall cutouts", note: "Easier: click a side wall between clips in the 3D view to add or remove a cutout." },
 };
 
 // ------------------------------------------------------------------ ⓘ popover

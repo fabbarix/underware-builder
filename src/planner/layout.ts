@@ -39,9 +39,8 @@ export const CHANNEL_SETTINGS: Setting[] = [
     help: "Gridfinity height units of 7 mm, measured from the baseplate down. The clips sit inside the baseplate." },
   { name: "Clip_Flare", label: "Clip flare (degrees)", initial: 0, choices: Array.from({ length: 11 }, (_, i) => [i / 2, i ? `${i / 2}°` : "0° (straight)"] as [number, string]),
     help: "How far the clips lean out to grip the baseplate. Above 0, slits free the wall under each clip so it springs on its own." },
-  { name: "Slot_Face", label: "Slots", initial: "sides", choices: [["sides", "In the side walls"], ["floor", "In the floor"], ["both", "Side walls and floor"], ["none", "None"]],
-    help: "Rounded slots cut through the channel for cables to leave it, and to save filament. Side slots stay well clear of the clips so the walls that hold them stay stiff." },
-  { name: "Slots_Per_Unit", label: "Slots per unit", initial: 1, choices: [[1, "1 per unit (28 mm)"], [2, "2 per unit (14 mm)"]] },
+  { name: "Floor_Slots", label: "Floor slots", initial: true, choices: [[true, "One per unit, fits a Schuko plug"], [false, "None"]],
+    help: "A 38 × 37 mm slot through the floor of every unit, big enough to pass a Schuko plug. Side cutouts are added per channel: click a side wall between clips in the 3D view." },
 ]
 
 /** Gridfinity Extended baseplate settings applied to every tile. */
@@ -154,6 +153,10 @@ export function toPlan(it: Item, x: number, y: number): [number, number] {
   return [it.c + px, it.r + py];
 }
 
+export const CUTOUT_KEYS = ["Cutouts_Left", "Cutouts_Right"] as const;
+/** Units of a channel piece that carry clips (as in models/I_channel.scad): no side cutout there. */
+export const isClipCell = (i: number, len: number) => i % 2 === 0 || i === len - 1;
+
 /** Longest straight piece, in cells, that lies on the print bed (along its longer side). */
 export const maxRun = (l: Layout) => Math.max(1, Math.floor((Math.max(l.bed.w, l.bed.d) + 0.5) / PITCH));
 
@@ -163,13 +166,20 @@ export function itemPieces(it: Item, l: Layout): { offset: number; len: number; 
   const s = KINDS[it.part]?.stretch;
   const total = s ? Math.max(1, Math.round(Number(it.values[s] ?? 1))) : 0;
   if (!s || total <= maxRun(l)) return [{ offset: 0, len: total || 1, values: it.values }];
+  // Side cutouts are stored per unit of the whole channel; each piece gets its own units, counted from 0.
+  const cut = (key: string, off: number, len: number) => {
+    const v = it.values[key];
+    return Array.isArray(v) ? v.filter((i) => i >= off && i < off + len).map((i) => i - off) : v;
+  };
   const n = Math.ceil(total / maxRun(l));
   const base = Math.floor(total / n), extra = total % n;
   const out: { offset: number; len: number; values: Record<string, Value> }[] = [];
   let off = 0;
   for (let i = 0; i < n; i++) {
     const len = base + (i < extra ? 1 : 0);
-    out.push({ offset: off, len, values: { ...it.values, [s]: len } });
+    const values: Record<string, Value> = { ...it.values, [s]: len };
+    for (const k of CUTOUT_KEYS) if (k in it.values) values[k] = cut(k, off, len)!;
+    out.push({ offset: off, len, values });
     off += len;
   }
   return out;
@@ -347,8 +357,10 @@ export function bomOf(l: Layout, files: Record<string, string>, labels: Record<s
   for (const it of l.items) for (const pc of itemPieces(it, l)) {
     const defines = itemDefines(it, l, params[it.part], pc.values);
     const size = Object.values(pc.values).filter((v) => typeof v === "number").join("-");
-    add({ key: `part|${it.part}|${defines.join("|")}`, kind: "part", label: `${labels[it.part] ?? it.part}${size ? ` · ${size.replace(/-/g, " × ")}` : ""}`,
-      file: files[it.part] ?? "", defines, filename: `${it.part}_${size || "default"}` });
+    const cuts = CUTOUT_KEYS.reduce((n, k) => n + (Array.isArray(pc.values[k]) ? (pc.values[k] as number[]).filter((i) => !isClipCell(i, pc.len)).length : 0), 0);
+    add({ key: `part|${it.part}|${defines.join("|")}`, kind: "part",
+      label: `${labels[it.part] ?? it.part}${size ? ` · ${size.replace(/-/g, " × ")}` : ""}${cuts ? ` · ${cuts} side cutout${cuts > 1 ? "s" : ""}` : ""}`,
+      file: files[it.part] ?? "", defines, filename: `${it.part}_${size || "default"}${cuts ? `_cut${CUTOUT_KEYS.map((k) => ((pc.values[k] as number[] | undefined) ?? []).join("")).join("-")}` : ""}` });
   }
   return { lines: [...map.values()], screws: screwsOf(l, tiles).length };
 }

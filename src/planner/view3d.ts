@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { PITCH, gridOf, itemDefines, itemPieces, tileDefines, tilesOf, toPlan, type Layout } from "./layout";
 import { parseStl, type PieceCache } from "./pieces";
+import { pickOn } from "../viewer";
 
 const DESK_T = 25;
 const BLOCK_H = 70;
@@ -23,6 +24,8 @@ export class Desk3D {
   private active = false;
   private build = 0;
   private lastDesk = "";
+  /** A click on a channel's side wall: the item, the unit along the whole channel, the wall, and that unit within its printed piece. */
+  onWallPick: ((itemId: string, unit: number, side: "left" | "right", pieceUnit: number, pieceLen: number) => void) | null = null;
 
   constructor(private host: HTMLElement, private cache: PieceCache, private colors: Record<string, string>, private files: Record<string, string>, private params: Record<string, string[] | undefined>) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -42,6 +45,15 @@ export class Desk3D {
     this.scene.add(fill);
     this.scene.add(this.content);
     new ResizeObserver(() => this.resize()).observe(host);
+    if (import.meta.env.DEV) (window as unknown as { __desk3d: Desk3D }).__desk3d = this; // for browser tests
+    const channels = () => this.content.children.flatMap((g) => g.children.filter((m) => m.userData.channel));
+    pickOn(this.renderer.domElement, this.camera, channels, (hit) => {
+      const u = hit.object.userData as { itemId: string; offset: number; len: number };
+      const p = hit.object.worldToLocal(hit.point.clone());
+      const j = Math.round(p.y / PITCH + (u.len - 1) / 2);
+      if (Math.abs(p.x) < 17 || j < 0 || j >= u.len) return;
+      this.onWallPick?.(u.itemId, u.offset + j, p.x < 0 ? "left" : "right", j, u.len);
+    });
     const loop = () => {
       requestAnimationFrame(loop);
       if (!this.active) return;
@@ -118,7 +130,7 @@ export class Desk3D {
         m.rotation.z = Math.PI - (it.rot * Math.PI) / 2;
         const [cx, cy] = toPlan(it, 0, pc.offset + (pc.len - 1) / 2);
         m.position.set(g.ox + (cx + 0.5) * PITCH, g.oy + (cy + 0.5) * PITCH, 0);
-        m.userData.channel = true;
+        m.userData = { channel: true, itemId: it.id, offset: pc.offset, len: pc.len };
         group.add(m);
       });
     }
