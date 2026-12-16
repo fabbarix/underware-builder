@@ -9,7 +9,7 @@ import { packPlates } from "./plates";
 import type { Value } from "../params";
 import type { CatalogPart } from "../protocol";
 import {
-  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, itemCells, newLayout,
+  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, isClipCell, itemCells, itemPieces, itemWidth, maxRun, newLayout, toPlan,
   parseLayout, placeable, tilesOf, uid, type Block, type Item, type Layout, type Setting,
 } from "./layout";
 
@@ -61,7 +61,9 @@ export class Planner {
   private mode: "plan" | "3d" = "plan";
   private legend!: HTMLElement;
   private view = { x: 0, y: 0, scale: 1 };
-  private drag: null | { mode: "paint" | "erase" | "block" | "move" | "pan"; x0: number; y0: number; id?: string; dc?: number; dr?: number; sx?: number; sy?: number; snapshot?: string } = null;
+  private drag: null | { mode: "paint" | "erase" | "block" | "move" | "pan" | "stretch"; x0: number; y0: number; id?: string; dc?: number; dr?: number; sx?: number; sy?: number; snapshot?: string;
+    /** stretch: which end is pulled and the item's start cell and length when the drag began */
+    end?: "start" | "end"; c0?: number; r0?: number; len0?: number } = null;
   private statusEl: HTMLElement;
   private sections: Record<string, HTMLElement> = {};
 
@@ -99,7 +101,8 @@ export class Planner {
     };
     const switcher = el("div", { className: "view-switch", role: "group", "aria-label": "View" }, modeBtn("plan", "Plan"), modeBtn("3d", "3D"));
     this.legend = el("div", { className: "planner-legend" });
-    this.stage.append(this.svgEl, this.host3d, switcher, this.statusEl, this.legend, hint);
+    const hint3d = el("div", { className: "planner-hint hint-3d" }, "Click a channel's side wall between clips to add or remove a cutout · drag to orbit · scroll to zoom");
+    this.stage.append(this.svgEl, this.host3d, switcher, this.statusEl, this.legend, hint, hint3d);
     host.replaceChildren(this.side, this.stage);
 
     this.buildSide();
@@ -434,6 +437,12 @@ export class Planner {
       };
       box.append(el("label", { className: "pfield" }, el("span", {}, label), inp));
     }
+    if (kind.stretch) {
+      const pcs = itemPieces(it, this.layout);
+      box.append(el("p", { className: "help" }, pcs.length > 1
+        ? `Longer than your print bed allows (${maxRun(this.layout)} cells), so it prints as ${pcs.length} pieces: ${pcs.map((x) => x.len).join(" + ")} cells.`
+        : "Drag the handles at either end to make it longer or shorter."));
+    }
     const rot = el("button", { type: "button" }, "Rotate (R)");
     rot.onclick = () => this.rotateSelected();
     const del = el("button", { type: "button" }, "Delete");
@@ -602,6 +611,14 @@ export class Planner {
         return;
       }
       if (e.button !== 0) return;
+      const handle = (e.target as Element).closest<SVGElement>("[data-handle]");
+      if (handle && this.tool !== "place") {
+        const it = this.layout.items.find((i) => i.id === handle.dataset.item)!;
+        const s = KINDS[it.part].stretch!;
+        this.drag = { mode: "stretch", x0: p.x, y0: p.y, id: it.id, end: handle.dataset.handle as "start" | "end", c0: it.c, r0: it.r, len0: Number(it.values[s] ?? 1), snapshot: JSON.stringify(this.layout) };
+        this.svgEl.setPointerCapture(e.pointerId);
+        return;
+      }
       const target = (e.target as Element).closest<SVGElement>("[data-item],[data-block]");
       if (this.tool === "place" && this.placing) {
         const { c, r } = this.toCell(p);
@@ -666,6 +683,8 @@ export class Planner {
         this.paintAt(p, d.mode === "paint");
       } else if (d.mode === "block") {
         this.renderGhostRect(d.x0, d.y0, snap(p.x), snap(p.y));
+      } else if (d.mode === "stretch") {
+        this.stretchTo(d, p);
       } else if (d.mode === "move") {
         const it = this.layout.items.find((i) => i.id === d.id);
         if (it) {
@@ -707,7 +726,7 @@ export class Planner {
           this.selected = { kind: "block", id: b.id };
           this.setTool("select");
         }
-      } else if (d.mode === "move" && d.snapshot && d.snapshot !== JSON.stringify(this.layout)) {
+      } else if ((d.mode === "move" || d.mode === "stretch") && d.snapshot && d.snapshot !== JSON.stringify(this.layout)) {
         this.undoStack.push(d.snapshot);
       }
       this.commit();
@@ -836,9 +855,27 @@ export class Planner {
     this.host3d.hidden = m !== "3d";
     this.stage.classList.toggle("is-3d", m === "3d");
     this.legend.hidden = m === "3d" || !this.legend.childElementCount;
-    if (m === "3d" && !this.view3d) this.view3d = new Desk3D(this.host3d, this.cache, this.color, this.files, this.params);
+    if (m === "3d" && !this.view3d) {
+      this.view3d = new Desk3D(this.host3d, this.cache, this.color, this.files, this.params);
+      this.view3d.onWallPick = (id, unit, side, pu, plen) => this.toggleCutout(id, unit, side, pu, plen);
+    }
     this.view3d?.setActive(m === "3d");
     if (m === "3d") this.refresh3d();
+  }
+
+  /** Add or remove a side cutout where a channel's wall was clicked in the 3D view. */
+  private toggleCutout(id: string, unit: number, side: "left" | "right", pieceUnit: number, pieceLen: number) {
+    const it = this.layout.items.find((i) => i.id === id);
+    if (!it) return;
+    if (isClipCell(pieceUnit, pieceLen)) return this.flash(`Unit ${unit + 1} of this channel holds a clip, so its walls stay solid. Click a unit between clips.`, "error");
+    const key = side === "left" ? "Cutouts_Left" : "Cutouts_Right";
+    const cur = Array.isArray(it.values[key]) ? (it.values[key] as number[]) : [];
+    const on = !cur.includes(unit);
+    this.checkpoint();
+    it.values[key] = on ? [...cur, unit].sort((a, b) => a - b) : cur.filter((x) => x !== unit);
+    this.selected = { kind: "item", id };
+    this.commit();
+    this.flash(`${on ? "Added" : "Removed"} a cutout in the ${side} wall of unit ${unit + 1}.`);
   }
 
   private t3d = 0;
@@ -904,6 +941,30 @@ export class Planner {
     }
   }
 
+  /** Pull one end of a stretchable part (an I channel) along its axis, a whole cell at a time. */
+  private stretchTo(d: NonNullable<Planner["drag"]>, p: { x: number; y: number }) {
+    const it = this.layout.items.find((i) => i.id === d.id);
+    if (!it) return;
+    const s = KINDS[it.part].stretch!;
+    const g = gridOf(this.layout);
+    const base = { ...it, c: d.c0!, r: d.r0! };
+    const [fx, fy] = toPlan({ ...base, c: 0, r: 0 }, 0, 1); // forward, in plan cells
+    const t = Math.round(((p.x - g.ox) / PITCH - 0.5 - d.c0!) * fx + ((p.y - g.oy) / PITCH - 0.5 - d.r0!) * fy);
+    const len0 = d.len0!;
+    let len: number, c = d.c0!, r = d.r0!;
+    if (d.end === "end") len = Math.max(1, Math.min(60, t + 1));
+    else {
+      const k = Math.min(len0 - 1, Math.max(len0 - 60, t)); // new start, in cells from the old one
+      len = len0 - k;
+      [c, r] = toPlan(base, 0, k);
+    }
+    if (len === it.values[s] && c === it.c && r === it.r) return;
+    it.values[s] = len;
+    it.c = c;
+    it.r = r;
+    this.render();
+  }
+
   private itemShape(it: Item, cls: string) {
     const g = gridOf(this.layout);
     const grp = svg("g", { class: cls });
@@ -923,6 +984,41 @@ export class Planner {
     const ang = it.rot * 90;
     const arrow = svg("path", { d: "M-6 6 L0 -8 L6 6 Z", class: "arrow", transform: `translate(${cx} ${cy}) rotate(${ang})` });
     grp.append(arrow);
+    const stretch = KINDS[it.part]?.stretch;
+    if (stretch) {
+      const mm = ([c, r]: [number, number]) => [g.ox + (c + 0.5) * PITCH, g.oy + (r + 0.5) * PITCH];
+      // Side cutouts, as a pale bar along the wall.
+      const W = itemWidth(it);
+      for (const pc of itemPieces(it, this.layout))
+        for (const [k, sx] of [["Cutouts_Left", -0.4], ["Cutouts_Right", W - 0.6]] as const) {
+          const v = pc.values[k];
+          if (!Array.isArray(v)) continue;
+          for (const j of v) {
+            if (j < 0 || j >= pc.len || isClipCell(j, pc.len)) continue;
+            const [x1, y1] = mm(toPlan(it, sx, pc.offset + j - 0.33)), [x2, y2] = mm(toPlan(it, sx, pc.offset + j + 0.33));
+            grp.append(svg("line", { x1, y1, x2, y2, class: "cutout" }));
+          }
+        }
+      // Where a channel longer than the bed is split into printed pieces.
+      for (const pc of itemPieces(it, this.layout).slice(1)) {
+        const [x1, y1] = mm(toPlan(it, -0.5, pc.offset - 0.5)), [x2, y2] = mm(toPlan(it, W - 0.5, pc.offset - 0.5));
+        grp.append(svg("line", { x1, y1, x2, y2, class: "split" }));
+      }
+      if (cls.includes("sel")) {
+        const len = Number(it.values[stretch] ?? 1);
+        for (const [end, y] of [["start", -0.5], ["end", len - 0.5]] as const) {
+          const [hx, hy] = mm(toPlan(it, (W - 1) / 2, y));
+          const h = svg("g", { class: "handle", transform: `translate(${hx} ${hy})` });
+          h.dataset.handle = end;
+          h.dataset.item = it.id;
+          h.append(svg("rect", { x: -9, y: -9, width: 18, height: 18, rx: 5, transform: `rotate(${ang})` }), svg("path", { d: "M-4 -2 L0 -6 L4 -2 M-4 2 L0 6 L4 2", transform: `rotate(${ang})` }));
+          const t = svg("title");
+          t.textContent = "Drag to make the channel longer or shorter";
+          h.append(t);
+          grp.append(h);
+        }
+      }
+    }
     return grp;
   }
 

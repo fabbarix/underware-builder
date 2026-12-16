@@ -4,6 +4,7 @@ import { PartPicker } from "./partPicker";
 import { Planner } from "./planner/planner";
 import type { CatalogPart, ExportFormat, ScadParameter } from "./protocol";
 import { Viewer } from "./viewer";
+import { CUTOUT_KEYS, isClipCell } from "./planner/layout";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const formHost = $("form");
@@ -100,9 +101,14 @@ async function selectPart(id: string, preset: Record<string, Value> = {}) {
   try {
     const ps = await engine.params(next.file);
     if (part !== next) return; // user switched again
-    params = ps;
+    // OpenSCAD leaves empty-vector parameters (the side cutouts, picked in the 3D view) out of its
+    // parameter export, so add them back without a form field.
+    const picked: ScadParameter[] = ps.some((p) => p.name === "Cutout_Width")
+      ? CUTOUT_KEYS.filter((k) => !ps.some((p) => p.name === k)).map((name) => ({ name, group: "Side cutouts", type: "number", initial: [] }))
+      : [];
+    params = [...ps, ...picked];
     values = {};
-    for (const p of ps) values[p.name] = structuredClone(p.initial) as Value;
+    for (const p of params) values[p.name] = structuredClone(p.initial) as Value;
     for (const [k, v] of Object.entries(preset)) if (k in values) values[k] = v;
     syncForm = buildForm(formHost, ps, values, onParamChange);
     updateButtons();
@@ -118,6 +124,26 @@ async function selectPart(id: string, preset: Record<string, Value> = {}) {
     formHost.innerHTML = '<p class="muted">Could not read parameters.</p>';
   }
 }
+
+// Side cutouts: clicking a side wall of the channel in the preview adds or removes one in that unit.
+viewer.onPick = (pt) => {
+  if (!part || !("Cutouts_Left" in values)) return;
+  const L = Number(values.Length_Units ?? 1);
+  const i = Math.round(pt.y / 42 + (L - 1) / 2);
+  const W = Number(values.Width_Units ?? 1);
+  if (Math.abs(pt.x) < W * 21 - 4 || i < 0 || i >= L) return setStatus("Click the outside or inside of a side wall to add a cutout.");
+  const key = pt.x < 0 ? "Cutouts_Left" : "Cutouts_Right";
+  const side = pt.x < 0 ? "left" : "right";
+  if (isClipCell(i, L)) return setStatus(`Unit ${i + 1} holds a clip, so its walls stay solid. Pick a unit between clips.`, "error");
+  const cur = Array.isArray(values[key]) ? (values[key] as number[]) : [];
+  const on = !cur.includes(i);
+  values[key] = on ? [...cur, i].sort((a, b) => a - b) : cur.filter((x) => x !== i);
+  syncForm();
+  writeHash();
+  setStatus(`${on ? "Added" : "Removed"} a cutout in the ${side} wall of unit ${i + 1}. Rendering…`, "busy");
+  clearTimeout(renderTimer);
+  void render();
+};
 
 function applyColor() {
   const c = values["Global_Color"];

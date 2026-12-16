@@ -7,8 +7,9 @@
 // the desk from below and the picture matches the plan.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { PITCH, gridOf, itemCells, itemDefines, tileDefines, tilesOf, type Layout } from "./layout";
+import { PITCH, gridOf, itemDefines, itemPieces, itemWidth, tileDefines, tilesOf, toPlan, type Layout } from "./layout";
 import { parseStl, type PieceCache } from "./pieces";
+import { pickOn } from "../viewer";
 
 const DESK_T = 25;
 const BLOCK_H = 70;
@@ -23,6 +24,8 @@ export class Desk3D {
   private active = false;
   private build = 0;
   private lastDesk = "";
+  /** A click on a channel's side wall: the item, the unit along the whole channel, the wall, and that unit within its printed piece. */
+  onWallPick: ((itemId: string, unit: number, side: "left" | "right", pieceUnit: number, pieceLen: number) => void) | null = null;
 
   constructor(private host: HTMLElement, private cache: PieceCache, private colors: Record<string, string>, private files: Record<string, string>, private params: Record<string, string[] | undefined>) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -42,6 +45,15 @@ export class Desk3D {
     this.scene.add(fill);
     this.scene.add(this.content);
     new ResizeObserver(() => this.resize()).observe(host);
+    if (import.meta.env.DEV) (window as unknown as { __desk3d: Desk3D }).__desk3d = this; // for browser tests
+    const channels = () => this.content.children.flatMap((g) => g.children.filter((m) => m.userData.channel));
+    pickOn(this.renderer.domElement, this.camera, channels, (hit) => {
+      const u = hit.object.userData as { itemId: string; offset: number; len: number; width: number };
+      const p = hit.object.worldToLocal(hit.point.clone());
+      const j = Math.round(p.y / PITCH + (u.len - 1) / 2);
+      if (Math.abs(p.x) < u.width * 21 - 4 || j < 0 || j >= u.len) return;
+      this.onWallPick?.(u.itemId, u.offset + j, p.x < 0 ? "left" : "right", j, u.len);
+    });
     const loop = () => {
       requestAnimationFrame(loop);
       if (!this.active) return;
@@ -91,14 +103,16 @@ export class Desk3D {
     const tiles = tilesOf(l);
     const jobs: (() => Promise<void>)[] = [];
     let plateH = 4.65;
-    const plateMat = new THREE.MeshStandardMaterial({ color: 0xa7adb8, roughness: 0.6 });
+    // Slightly see-through, so the channel clips show inside the sockets.
+    const plateMat = new THREE.MeshStandardMaterial({ color: 0x7d8796, roughness: 0.6, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide });
     const tileMeshes: THREE.Mesh[] = [];
     for (const t of tiles) {
       jobs.push(async () => {
         const geo = parseStl(await this.cache.get({ file: "gridfinity_baseplate.scad", defines: tileDefines(t, l) }));
         const bb = geo.boundingBox!;
         plateH = bb.max.z - bb.min.z;
-        geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -bb.max.z); // top (socket side) at z = 0
+        // Desk side (z = 0 in the STL) against the desk once flipped, sockets facing down.
+        geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -bb.min.z);
         const m = new THREE.Mesh(geo, plateMat);
         m.rotation.x = Math.PI; // sockets face down; the plate's +Y becomes plan up
         m.position.set(g.ox + (t.c0 + t.cols / 2) * PITCH, g.oy + (t.r0 + t.rows / 2) * PITCH, 0);
@@ -106,19 +120,18 @@ export class Desk3D {
         group.add(m);
       });
     }
-    for (const it of l.items) {
+    for (const it of l.items) for (const pc of itemPieces(it, l)) {
       jobs.push(async () => {
-        const geo = parseStl(await this.cache.get({ file: this.files[it.part], defines: itemDefines(it, l, this.params[it.part]) }));
+        const geo = parseStl(await this.cache.get({ file: this.files[it.part], defines: itemDefines(it, l, this.params[it.part], pc.values) }));
         const bb = geo.boundingBox!;
         const h = Number(it.values.Height_Units ?? l.globals?.channel?.Height_Units ?? 6) * 7; // rim height in the part's frame
         geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -h);
         const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: new THREE.Color(this.colors[it.part] ?? "#5b4bc4"), roughness: 0.55 }));
         // part +Y ("forward") points up on the plan (world -Y), then turn clockwise as placed
         m.rotation.z = Math.PI - (it.rot * Math.PI) / 2;
-        const cells = itemCells(it);
-        const cx = cells.reduce((a, [c]) => a + c, 0) / cells.length, cy = cells.reduce((a, [, r]) => a + r, 0) / cells.length;
+        const [cx, cy] = toPlan(it, (itemWidth(it) - 1) / 2, pc.offset + (pc.len - 1) / 2);
         m.position.set(g.ox + (cx + 0.5) * PITCH, g.oy + (cy + 0.5) * PITCH, 0);
-        m.userData.channel = true;
+        m.userData = { channel: true, itemId: it.id, offset: pc.offset, len: pc.len, width: itemWidth(it) };
         group.add(m);
       });
     }

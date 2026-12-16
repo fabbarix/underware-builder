@@ -87,6 +87,14 @@ export const FIELD_HINTS: Record<string, FieldHint> = {
     drawCaption: (v) => (v > 0 ? "Slits free the wall under each clip" : "Straight clips, solid walls"),
     note: "The drawing is a section of the channel, with the lean exaggerated 3 times so small angles show.",
   },
+  Slot_Length: { label: "Slot length", unit: " mm" },
+  Width_Units: { label: "Width", stepper: true, readout: (v) => `${v} × 42 mm = ${v * 42} mm` },
+  Slot_Width: { label: "Slot width", unit: " mm", note: "A Schuko plug face is about 36.5 mm across: it needs a 2-unit-wide channel." },
+  Cutout_Height: { label: "Cutout height", unit: " mm" },
+  Cutout_Radius: { label: "Corner radius", unit: " mm" },
+  Cutout_Width: { label: "Cutout width", unit: " mm", note: "To add or remove a cutout, click a side wall between clips in the 3D preview." },
+  Cutouts_Left: { label: "Left wall cutouts", note: "Easier: click a side wall between clips in the 3D view to add or remove a cutout." },
+  Cutouts_Right: { label: "Right wall cutouts", note: "Easier: click a side wall between clips in the 3D view to add or remove a cutout." },
 };
 
 // ------------------------------------------------------------------ ⓘ popover

@@ -39,6 +39,8 @@ export const CHANNEL_SETTINGS: Setting[] = [
     help: "Gridfinity height units of 7 mm, measured from the baseplate down. The clips sit inside the baseplate." },
   { name: "Clip_Flare", label: "Clip flare (degrees)", initial: 0, choices: Array.from({ length: 11 }, (_, i) => [i / 2, i ? `${i / 2}°` : "0° (straight)"] as [number, string]),
     help: "How far the clips lean out to grip the baseplate. Above 0, slits free the wall under each clip so it springs on its own." },
+  { name: "Floor_Slots", label: "Floor slots", initial: "between", choices: [["between", "Between clips only"], ["all", "In every unit"], ["none", "None"]],
+    help: "A slot through the floor of each unit, leaving at least 4 mm of floor all round. Between clips only keeps a full floor under every clip so the walls stay stiff. A 2-unit-wide channel gets a slot wide enough for a Schuko plug. Side cutouts are added per channel: click a side wall between clips in the 3D view." },
 ]
 
 /** Gridfinity Extended baseplate settings applied to every tile. */
@@ -108,7 +110,8 @@ export function cellBlocked(l: Layout, g: Grid, c: number, r: number) {
 // own frame (x right, y "forward" = up on the plan), origin at the start cell.
 
 type Num = (name: string, dflt?: number) => number;
-interface Kind { params: [string, string, number][]; cells: (n: Num) => [number, number][] }
+/** stretch: the length parameter, in cells along the part's forward axis, that can be dragged and is split to fit the bed. */
+interface Kind { params: [string, string, number][]; cells: (n: Num) => [number, number][]; stretch?: string }
 
 const range = (a: number, b: number) => (b < a ? [] : Array.from({ length: b - a + 1 }, (_, i) => a + i));
 const rect = (x0: number, x1: number, y0: number, y1: number) =>
@@ -137,10 +140,53 @@ const jog = (pre: string): Kind => ({
 });
 
 export const KINDS: Record<string, Kind> = {
-  I_channel: { params: [["Length_Units", "Length (cells)", 3]], cells: (n) => rect(0, 0, 0, Math.max(1, n("Length_Units", 1)) - 1) },
+  I_channel: { params: [["Length_Units", "Length (cells)", 3], ["Width_Units", "Width (cells)", 1]],
+    cells: (n) => rect(0, Math.max(1, n("Width_Units", 1)) - 1, 0, Math.max(1, n("Length_Units", 1)) - 1), stretch: "Length_Units" },
 };
 
 export const placeable = (partId: string) => partId in KINDS;
+
+/** Part frame cell (x right, y forward) to plan cell. */
+export function toPlan(it: Item, x: number, y: number): [number, number] {
+  // part frame (y up) -> plan (y down), then rotate clockwise rot * 90 degrees
+  let px = x, py = -y;
+  for (let i = 0; i < it.rot; i++) [px, py] = [-py, px];
+  return [it.c + px, it.r + py];
+}
+
+/** Width of a channel in cells (its cells run from x = 0 to width - 1 in the part frame). */
+export const itemWidth = (it: Item) => Math.max(1, Math.round(Number(it.values.Width_Units ?? 1)));
+export const CUTOUT_KEYS = ["Cutouts_Left", "Cutouts_Right"] as const;
+/** Units of a channel piece that carry clips (as in models/I_channel.scad): no side cutout there. */
+export const isClipCell = (i: number, len: number) => i % 2 === 0 || i === len - 1;
+
+/** Longest straight piece, in cells, that lies on the print bed (along its longer side). */
+export const maxRun = (l: Layout) => Math.max(1, Math.floor((Math.max(l.bed.w, l.bed.d) + 0.5) / PITCH));
+
+/** The printed pieces of an item: a stretchable part longer than the bed is split into even pieces.
+ *  offset and len are in cells along the part's forward axis. */
+export function itemPieces(it: Item, l: Layout): { offset: number; len: number; values: Record<string, Value> }[] {
+  const s = KINDS[it.part]?.stretch;
+  const total = s ? Math.max(1, Math.round(Number(it.values[s] ?? 1))) : 0;
+  if (!s || total <= maxRun(l)) return [{ offset: 0, len: total || 1, values: it.values }];
+  // Side cutouts are stored per unit of the whole channel; each piece gets its own units, counted from 0.
+  const cut = (key: string, off: number, len: number) => {
+    const v = it.values[key];
+    return Array.isArray(v) ? v.filter((i) => i >= off && i < off + len).map((i) => i - off) : v;
+  };
+  const n = Math.ceil(total / maxRun(l));
+  const base = Math.floor(total / n), extra = total % n;
+  const out: { offset: number; len: number; values: Record<string, Value> }[] = [];
+  let off = 0;
+  for (let i = 0; i < n; i++) {
+    const len = base + (i < extra ? 1 : 0);
+    const values: Record<string, Value> = { ...it.values, [s]: len };
+    for (const k of CUTOUT_KEYS) if (k in it.values) values[k] = cut(k, off, len)!;
+    out.push({ offset: off, len, values });
+    off += len;
+  }
+  return out;
+}
 
 /** Plan cells covered by an item. */
 export function itemCells(it: Item): [number, number][] {
@@ -150,12 +196,7 @@ export function itemCells(it: Item): [number, number][] {
     const v = it.values[name];
     return typeof v === "number" ? v : typeof v === "boolean" ? (v ? 1 : 0) : d;
   };
-  return kind.cells(n).map(([x, y]) => {
-    // part frame (y up) -> plan (y down), then rotate clockwise rot * 90 degrees
-    let px = x, py = -y;
-    for (let i = 0; i < it.rot; i++) [px, py] = [-py, px];
-    return [it.c + px, it.r + py];
-  });
+  return kind.cells(n).map(([x, y]) => toPlan(it, x, y));
 }
 
 export function defaultValues(partId: string): Record<string, Value> {
@@ -278,10 +319,10 @@ export function tileDefines(t: Tile, l: Layout) {
 export interface BomLine { key: string; kind: "plate" | "part"; label: string; file: string; defines: string[]; qty: number; filename: string; printOne?: boolean }
 
 /** -D settings for a placed part: shared channel settings it has, then its own sizes. */
-export function itemDefines(it: Item, l: Layout, partParams?: string[]) {
+export function itemDefines(it: Item, l: Layout, partParams?: string[], values = it.values) {
   const vals: Record<string, Value> = {};
   for (const [k, v] of Object.entries(globalsOf(l).channel)) if (!partParams || partParams.includes(k)) vals[k] = v;
-  Object.assign(vals, it.values);
+  Object.assign(vals, values);
   return Object.entries(vals).map(([k, v]) => `${k}=${scadLiteral(v)}`).sort();
 }
 
@@ -316,11 +357,13 @@ export function bomOf(l: Layout, files: Record<string, string>, labels: Record<s
     map.set("joiners", { key: "joiners", kind: "plate", label: "Butterfly keys", file: "gridfinity_baseplate.scad",
       defines: ["Connector_Only=true", "Connector_Clip_Enabled=false", "Connector_Butterfly_Enabled=true"], qty: seams, filename: "butterfly_key", printOne: true });
   }
-  for (const it of l.items) {
-    const defines = itemDefines(it, l, params[it.part]);
-    const size = Object.values(it.values).filter((v) => typeof v === "number").join("-");
-    add({ key: `part|${it.part}|${defines.join("|")}`, kind: "part", label: `${labels[it.part] ?? it.part}${size ? ` · ${size.replace(/-/g, " × ")}` : ""}`,
-      file: files[it.part] ?? "", defines, filename: `${it.part}_${size || "default"}` });
+  for (const it of l.items) for (const pc of itemPieces(it, l)) {
+    const defines = itemDefines(it, l, params[it.part], pc.values);
+    const size = Object.values(pc.values).filter((v) => typeof v === "number").join("-");
+    const cuts = CUTOUT_KEYS.reduce((n, k) => n + (Array.isArray(pc.values[k]) ? (pc.values[k] as number[]).filter((i) => !isClipCell(i, pc.len)).length : 0), 0);
+    add({ key: `part|${it.part}|${defines.join("|")}`, kind: "part",
+      label: `${labels[it.part] ?? it.part}${size ? ` · ${size.replace(/-/g, " × ")}` : ""}${cuts ? ` · ${cuts} side cutout${cuts > 1 ? "s" : ""}` : ""}`,
+      file: files[it.part] ?? "", defines, filename: `${it.part}_${size || "default"}${cuts ? `_cut${CUTOUT_KEYS.map((k) => ((pc.values[k] as number[] | undefined) ?? []).join("")).join("-")}` : ""}` });
   }
   return { lines: [...map.values()], screws: screwsOf(l, tiles).length };
 }
