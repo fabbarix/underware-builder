@@ -7,7 +7,7 @@
 // the desk from below and the picture matches the plan.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { PITCH, gridOf, itemDefines, itemPieces, itemWidth, tileDefines, tilesOf, toPlan, type Layout } from "./layout";
+import { PITCH, gridOf, itemCentre, itemDefines, itemPieces, itemWidth, tileDefines, tilesOf, toPlan, type Layout } from "./layout";
 import { parseStl, type PieceCache } from "./pieces";
 import { pickOn } from "../viewer";
 
@@ -129,7 +129,7 @@ export class Desk3D {
         const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: new THREE.Color(this.colors[it.part] ?? "#5b4bc4"), roughness: 0.55 }));
         // part +Y ("forward") points up on the plan (world -Y), then turn clockwise as placed
         m.rotation.z = Math.PI + (it.rot * Math.PI) / 2;
-        const [cx, cy] = toPlan(it, (itemWidth(it) - 1) / 2, pc.offset + (pc.len - 1) / 2);
+        const [cx, cy] = toPlan(it, ...(itemCentre(it) ?? [(itemWidth(it) - 1) / 2, pc.offset + (pc.len - 1) / 2]));
         m.position.set(g.ox + (cx + 0.5) * PITCH, g.oy + (cy + 0.5) * PITCH, 0);
         m.userData = { channel: true, itemId: it.id, offset: pc.offset, len: pc.len, width: itemWidth(it) };
         group.add(m);

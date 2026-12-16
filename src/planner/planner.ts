@@ -898,7 +898,7 @@ export class Planner {
   /** Add or remove a side cutout where a channel's wall was clicked in the 3D view. */
   private toggleCutout(id: string, unit: number, side: "left" | "right", pieceUnit: number, pieceLen: number) {
     const it = this.layout.items.find((i) => i.id === id);
-    if (!it || !this.params[it.part]?.includes("Cutout_Width")) return;
+    if (!it || !this.params[it.part]?.includes("Cutouts_Left")) return;
     if (isClipCell(pieceUnit, pieceLen)) return this.flash(`Unit ${unit + 1} of this channel holds a clip, so its walls stay solid. Click a unit between clips.`, "error");
     const key = side === "left" ? "Cutouts_Left" : "Cutouts_Right";
     const cur = Array.isArray(it.values[key]) ? (it.values[key] as number[]) : [];
