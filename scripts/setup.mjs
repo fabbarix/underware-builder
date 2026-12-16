@@ -170,6 +170,10 @@ async function setupFonts() {
 const LABELS = {
   I_channel: "I channel (straight)",
   adapter: "N to M adapter",
+  L_junction: "L junction",
+  T_junction: "T junction",
+  X_junction: "X junction",
+  end_cap: "End cap",
   gridfinity_baseplate: "Gridfinity baseplate",
 };
 

@@ -109,7 +109,7 @@ async function selectPart(id: string, preset: Record<string, Value> = {}, linkTo
     if (part !== next) return; // user switched again
     // OpenSCAD leaves empty-vector parameters (the side cutouts, picked in the 3D view) out of its
     // parameter export, so add them back without a form field.
-    const picked: ScadParameter[] = ps.some((p) => p.name === "Cutout_Width")
+    const picked: ScadParameter[] = next.params?.includes("Cutouts_Left")
       ? CUTOUT_KEYS.filter((k) => !ps.some((p) => p.name === k)).map((name) => ({ name, group: "Side cutouts", type: "number", initial: [] }))
       : [];
     params = [...ps, ...picked];

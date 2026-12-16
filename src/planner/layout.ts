@@ -118,7 +118,50 @@ interface Kind {
   cells: (n: Num, s: (name: string, dflt: string) => string) => [number, number][];
   stretch?: string; minLen?: number; split?: boolean;
   width?: (n: Num) => number;
+  /** Centre of the part's footprint in part-frame cells, when it isn't the middle of its width × length. */
+  centre?: (n: Num) => [number, number];
 }
+
+// Junctions, as in lib/junction.scad: a hub as wide as the widest arm on each axis, arms Arm_Units long,
+// each centred on its side of the hub (half a cell towards the hub's origin when the difference is odd).
+// Model frame: hub cells [0, hx) × [0, hy), S arm below, N above, E at +x, W at -x. The plan is the desk seen
+// from below, so the model's +x is the plan's left: part frame x = (first S cell + S width - 1) - model x.
+type Side = "S" | "N" | "E" | "W";
+const junction = (widths: [Side, string, string][]): Kind => {
+  const geo = (n: Num) => {
+    const w = (side: Side) => {
+      const e = widths.find((x) => x[0] === side);
+      return e ? Math.max(1, Math.round(n(e[1], 1))) : 0;
+    };
+    const A = Math.max(1, Math.round(n("Arm_Units", 1)));
+    const hx = Math.max(1, w("S"), w("N")), hy = Math.max(1, w("E"), w("W"));
+    const shift = (side: Side) => Math.floor(((side === "S" || side === "N" ? hx : hy) - w(side)) / 2);
+    const ox = shift("S") + w("S") - 1; // model x of the part frame's x = 0
+    return { w, A, hx, hy, shift, ox };
+  };
+  return {
+    params: [...widths.map(([, name, label]) => [name, label, 1] as [string, string, number]), ["Arm_Units", "Arm length (cells)", 1]],
+    cells: (n) => {
+      const { w, A, hx, hy, shift, ox } = geo(n);
+      const m: [number, number][] = []; // the start arm first: the plan's start arrow goes on the first cell
+      for (const [side] of widths) {
+        const s = shift(side), k = w(side);
+        if (side === "S") m.push(...rect(s, s + k - 1, -A, -1));
+        if (side === "N") m.push(...rect(s, s + k - 1, hy, hy + A - 1));
+        if (side === "E") m.push(...rect(hx, hx + A - 1, s, s + k - 1));
+        if (side === "W") m.push(...rect(-A, -1, s, s + k - 1));
+      }
+      m.push(...rect(0, hx - 1, 0, hy - 1));
+      return m.map(([x, y]) => [ox - x, y + A] as [number, number]);
+    },
+    width: (n) => { const g = geo(n); return g.hx; },
+    centre: (n) => {
+      const { w, A, hx, hy, ox } = geo(n);
+      const x0 = w("W") ? -A : 0, x1 = hx + (w("E") ? A : 0), y0 = w("S") ? -A : 0, y1 = hy + (w("N") ? A : 0);
+      return [ox - ((x0 + x1) / 2 - 0.5), (y0 + y1) / 2 - 0.5 + A];
+    },
+  };
+};
 
 const range = (a: number, b: number) => (b < a ? [] : Array.from({ length: b - a + 1 }, (_, i) => a + i));
 const rect = (x0: number, x1: number, y0: number, y1: number) =>
@@ -166,9 +209,23 @@ export const KINDS: Record<string, Kind> = {
     stretch: "Length_Units", minLen: 3, split: false,
     width: (n) => Math.max(1, Math.round(n("From_Units", 1)), Math.round(n("To_Units", 2))),
   },
+  // Arm names are the part's own (as in the part editor); the plan shows its right arm on the left.
+  L_junction: junction([["S", "Start_Width", "Start width (cells)"], ["E", "Turn_Width", "Turn width (cells)"]]),
+  T_junction: junction([["S", "Start_Width", "Start width (cells)"], ["N", "End_Width", "Straight-on width (cells)"], ["E", "Branch_Width", "Branch width (cells)"]]),
+  X_junction: junction([["S", "Start_Width", "Start width (cells)"], ["N", "End_Width", "Straight-on width (cells)"],
+    ["E", "Right_Width", "Width, left on the plan (cells)"], ["W", "Left_Width", "Width, right on the plan (cells)"]]),
+  end_cap: {
+    params: [["Width_Units", "Width (cells)", 1]],
+    choices: [{ name: "Hole_Shape", label: "Cable hole", initial: "circle", options: [["circle", "Circle"], ["squircle", "Squircle"], ["square", "Square"], ["none", "No hole"]] }],
+    cells: (n) => rect(0, Math.max(1, Math.round(n("Width_Units", 1))) - 1, 0, 0),
+    width: (n) => Math.max(1, Math.round(n("Width_Units", 1))),
+  },
 };
 
 export const placeable = (partId: string) => partId in KINDS;
+
+/** Centre of an item's footprint in part-frame cells, for parts that aren't a plain width × length run. */
+export const itemCentre = (it: Item): [number, number] | undefined => KINDS[it.part]?.centre?.(numOf(it));
 
 /** Part frame cell (x right, y forward) to plan cell. */
 export function toPlan(it: Item, x: number, y: number): [number, number] {
