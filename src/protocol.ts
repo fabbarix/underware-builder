@@ -23,6 +23,8 @@ export interface ScadParameter {
   step?: number;
   maxLength?: number;
   options?: { name: string; value: number | string }[];
+  /** Tooltip of the field's reset button, when its default isn't the model's (a desk plan's shared setting). */
+  resetTitle?: string;
 }
 
 export interface CatalogPart {

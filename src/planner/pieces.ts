@@ -41,7 +41,7 @@ export class PieceCache {
             job.resolve(res.data);
             break;
           } catch (e) {
-            // the part editor can cancel a job by starting its own; try again
+            // a job cancelled by a restart of the worker; try again
             if (e instanceof CancelledError && attempt < 3) continue;
             job.reject(e as Error);
             break;

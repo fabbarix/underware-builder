@@ -1,7 +1,7 @@
 import { CancelledError, Engine } from "./engine";
-import { buildForm, definesFor, type Value } from "./params";
+import { buildForm, definesFor, sameValue, type Value } from "./params";
 import { PartPicker } from "./partPicker";
-import { Planner } from "./planner/planner";
+import { Planner, type EditorLink } from "./planner/planner";
 import type { CatalogPart, ExportFormat, ScadParameter } from "./protocol";
 import { Viewer } from "./viewer";
 import { CUTOUT_KEYS, isClipCell } from "./planner/layout";
@@ -25,6 +25,10 @@ let part: CatalogPart | null = null;
 let params: ScadParameter[] = [];
 let values: Record<string, Value> = {};
 let syncForm: () => void = () => {};
+/** The form's parameters: as params, but a linked piece's shared settings default to the plan's value. */
+let formParams: ScadParameter[] = [];
+/** Set while the editor edits a piece placed on the desk plan. */
+let link: EditorLink | null = null;
 /** Last successful STL render, keyed by the defines that produced it. */
 let lastStl: { key: string; data: ArrayBuffer } | null = null;
 let renderTimer: number | undefined;
@@ -89,8 +93,10 @@ async function loadCatalog() {
   picker.setParts(parts);
 }
 
-async function selectPart(id: string, preset: Record<string, Value> = {}) {
+async function selectPart(id: string, preset: Record<string, Value> = {}, linkTo: EditorLink | null = null) {
   const next = parts.find((p) => p.id === id) ?? parts[0];
+  link = linkTo;
+  renderLinkBanner();
   part = next;
   picker.setValue(next.id);
   params = [];
@@ -110,7 +116,11 @@ async function selectPart(id: string, preset: Record<string, Value> = {}) {
     values = {};
     for (const p of params) values[p.name] = structuredClone(p.initial) as Value;
     for (const [k, v] of Object.entries(preset)) if (k in values) values[k] = v;
-    syncForm = buildForm(formHost, ps, values, onParamChange);
+    const lk = link;
+    formParams = params.filter((p) => ps.includes(p)).map((p) => lk && p.name in lk.shared
+      ? { ...p, initial: structuredClone(lk.shared[p.name]), resetTitle: `Use the desk plan's shared value (${String(lk.shared[p.name])})` }
+      : p);
+    syncForm = buildForm(formHost, formParams, values, onParamChange);
     updateButtons();
     writeHash();
     viewer.resetFraming();
@@ -140,10 +150,49 @@ viewer.onPick = (pt) => {
   values[key] = on ? [...cur, i].sort((a, b) => a - b) : cur.filter((x) => x !== i);
   syncForm();
   writeHash();
+  writeBack();
   setStatus(`${on ? "Added" : "Removed"} a cutout in the ${side} wall of unit ${i + 1}. Rendering…`, "busy");
   clearTimeout(renderTimer);
   void render();
 };
+
+// ---------------------------------------------------------------- piece on the desk plan
+const linkBanner = document.createElement("div");
+linkBanner.className = "link-banner";
+linkBanner.hidden = true;
+formHost.before(linkBanner);
+
+function renderLinkBanner() {
+  linkBanner.hidden = !link;
+  linkBanner.replaceChildren();
+  if (!link) return;
+  const text = document.createElement("div");
+  text.innerHTML = `<strong></strong><span>Changes apply to this piece on your desk plan. ↺ on a shared setting goes back to the plan's value.</span>`;
+  text.querySelector("strong")!.textContent = `Editing ${link.label} on your desk plan`;
+  const back = document.createElement("button");
+  back.type = "button";
+  back.className = "primary";
+  back.textContent = "Back to desk planner";
+  back.onclick = () => setMode("plan");
+  linkBanner.append(text, back);
+}
+
+/** Write the editor's values to the linked piece: its own sizes always, shared settings only where they differ from
+ *  the plan's, anything else where it differs from the model's default. */
+function writeBack() {
+  if (!link || !planner) return;
+  const out: Record<string, Value> = {};
+  for (const p of params) {
+    const v = values[p.name];
+    if (p.name in link.shared) {
+      if (!sameValue(v, link.shared[p.name])) out[p.name] = v;
+    } else if (link.keep.includes(p.name) || !sameValue(v, p.initial as Value)) out[p.name] = v;
+  }
+  if (!planner.setItemValues(link.itemId, out)) {
+    link = null;
+    renderLinkBanner();
+  }
+}
 
 function applyColor() {
   const c = values["Global_Color"];
@@ -152,6 +201,7 @@ function applyColor() {
 
 function onParamChange(name: string) {
   writeHash();
+  writeBack();
   if (name === "Global_Color") applyColor();
   if (autoCb.checked && part && !part.heavy) {
     clearTimeout(renderTimer);
@@ -234,7 +284,7 @@ stlBtn.onclick = () => void exportStl();
 mfBtn.onclick = () => void export3mf();
 $("frame").onclick = () => viewer.frame();
 $("reset-all").onclick = () => {
-  for (const p of params) values[p.name] = structuredClone(p.initial) as Value;
+  for (const p of params) values[p.name] = structuredClone((formParams.find((f) => f.name === p.name) ?? p).initial) as Value;
   syncForm();
   onParamChange("Global_Color");
 };
@@ -263,13 +313,15 @@ function setMode(next: Mode) {
   $("tab-part").setAttribute("aria-selected", String(next === "part"));
   if (next === "plan") {
     planner ??= new Planner($("planner"), {
-      engine,
+      // Its own OpenSCAD worker: the parts list previews and 3D view render in the background and
+      // must not cancel (or be cancelled by) the part editor's jobs.
+      engine: new Engine(),
       parts,
       thumb: (p) => `${BASE}thumbs/${p.id}.webp`,
-      openInEditor: (id, vals) => {
+      openInEditor: (id, vals, lk) => {
         editorStarted = true;
         setMode("part");
-        void selectPart(id, vals);
+        void selectPart(id, vals, lk ?? null);
       },
     });
     if (part) history.replaceState(null, "", location.pathname + location.search);

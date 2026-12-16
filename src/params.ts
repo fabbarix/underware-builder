@@ -75,7 +75,7 @@ function field(
   const reset = document.createElement("button");
   reset.type = "button";
   reset.className = "reset";
-  reset.title = `Reset to default (${String(p.initial)})`;
+  reset.title = p.resetTitle ?? `Reset to default (${String(p.initial)})`;
   reset.setAttribute("aria-label", reset.title);
   reset.textContent = "↺";
   const head = document.createElement("div");

@@ -9,7 +9,7 @@ import { packPlates, plate3mf, stlTo3mf } from "./plates";
 import type { Value } from "../params";
 import type { CatalogPart } from "../protocol";
 import {
-  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, gridOf, isClipCell, itemCells, itemPieces, itemWidth, maxRun, newLayout, toPlan,
+  BED_PRESETS, CHANNEL_SETTINGS, JOINER_LABELS, KINDS, PITCH, PLATE_SETTINGS, bomOf, joinerOf, jointsOf, screwsOf, seamsOf, cellBlocked, cellKey, checkLayout, defaultValues, globalsOf, gridOf, isClipCell, itemCells, itemPieces, itemWidth, maxRun, newLayout, toPlan,
   parseLayout, placeable, tilesOf, uid, type Block, type BomLine, type Item, type Layout, type Setting,
 } from "./layout";
 
@@ -19,11 +19,14 @@ const STORE = "underware-desk-plan";
 
 const PALETTE_COLORS = ["#5b4bc4", "#1f8a70", "#c2571a", "#2a6fb0", "#a3336d", "#6b7d1a", "#8a5a12", "#3b7f8f"];
 
+/** A placed piece opened in the part editor: its edits are written back to it. */
+export interface EditorLink { itemId: string; label: string; shared: Record<string, Value>; keep: string[] }
+
 export interface PlannerDeps {
   engine: Engine;
   parts: CatalogPart[];
   thumb: (p: CatalogPart) => string;
-  openInEditor: (partId: string, values: Record<string, Value>) => void;
+  openInEditor: (partId: string, values: Record<string, Value>, link?: EditorLink) => void;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
@@ -446,15 +449,27 @@ export class Planner {
     const kind = KINDS[it.part];
     const box = el("div", { className: "pedit" }, el("strong", {}, this.labels[it.part] ?? it.part));
     for (const [name, label] of kind.params) {
-      const inp = el("input", { type: "number", step: "1", value: String(it.values[name] ?? 1) });
+      const min = name === kind.stretch ? kind.minLen ?? 1 : 1;
+      const inp = el("input", { type: "number", step: "1", min: String(min), value: String(it.values[name] ?? 1) });
       inp.onchange = () => {
         this.checkpoint();
-        it.values[name] = Number(inp.value);
+        it.values[name] = Math.max(min, Math.round(Number(inp.value)) || min);
         this.commit();
       };
       box.append(el("label", { className: "pfield" }, el("span", {}, label), inp));
     }
-    if (kind.stretch) {
+    for (const c of kind.choices ?? []) {
+      const sel = el("select", {}, ...c.options.map(([v, t]) => el("option", { value: v, selected: (it.values[c.name] ?? c.initial) === v }, t)));
+      sel.onchange = () => {
+        this.checkpoint();
+        it.values[c.name] = sel.value;
+        this.commit();
+      };
+      box.append(el("label", { className: "pfield" }, el("span", {}, c.label), sel));
+    }
+    if (kind.stretch && kind.split === false) {
+      box.append(el("p", { className: "help" }, `Drag the handles at either end to make it longer or shorter (${kind.minLen ?? 1} to ${maxRun(this.layout)} cells, it prints in one piece).`));
+    } else if (kind.stretch) {
       const pcs = itemPieces(it, this.layout);
       box.append(el("p", { className: "help" }, pcs.length > 1
         ? `Longer than your print bed allows (${maxRun(this.layout)} cells), so it prints as ${pcs.length} pieces: ${pcs.map((x) => x.len).join(" + ")} cells.`
@@ -465,7 +480,7 @@ export class Planner {
     const del = el("button", { type: "button" }, "Delete");
     del.onclick = () => this.deleteSelected();
     const edit = el("button", { type: "button", title: "Open this part in the part editor to change its other settings" }, "Customize…");
-    edit.onclick = () => this.deps.openInEditor(it.part, it.values);
+    edit.onclick = () => this.customize(it);
     box.append(el("div", { className: "prow wrap" }, rot, del, edit));
     host.append(box);
   }
@@ -883,7 +898,7 @@ export class Planner {
   /** Add or remove a side cutout where a channel's wall was clicked in the 3D view. */
   private toggleCutout(id: string, unit: number, side: "left" | "right", pieceUnit: number, pieceLen: number) {
     const it = this.layout.items.find((i) => i.id === id);
-    if (!it) return;
+    if (!it || !this.params[it.part]?.includes("Cutout_Width")) return;
     if (isClipCell(pieceUnit, pieceLen)) return this.flash(`Unit ${unit + 1} of this channel holds a clip, so its walls stay solid. Click a unit between clips.`, "error");
     const key = side === "left" ? "Cutouts_Left" : "Cutouts_Right";
     const cur = Array.isArray(it.values[key]) ? (it.values[key] as number[]) : [];
@@ -893,6 +908,28 @@ export class Planner {
     this.selected = { kind: "item", id };
     this.commit();
     this.flash(`${on ? "Added" : "Removed"} a cutout in the ${side} wall of unit ${unit + 1}.`);
+  }
+
+  /** Open a placed piece in the part editor, starting from its shared settings plus its own values. */
+  private customize(it: Item) {
+    const known = this.params[it.part];
+    const shared: Record<string, Value> = {};
+    for (const st of CHANNEL_SETTINGS) if (!known || known.includes(st.name)) shared[st.name] = globalsOf(this.layout).channel[st.name] ?? st.initial;
+    const n = this.layout.items.filter((x) => x.part === it.part).indexOf(it) + 1;
+    this.checkpoint();
+    this.deps.openInEditor(it.part, { ...shared, ...it.values }, {
+      itemId: it.id, label: `${this.labels[it.part] ?? it.part} #${n}`, shared, keep: KINDS[it.part]?.params.map(([k]) => k) ?? [],
+    });
+  }
+
+  /** Values edited in the part editor for a placed piece. */
+  setItemValues(id: string, values: Record<string, Value>) {
+    const it = this.layout.items.find((i) => i.id === id);
+    if (!it) return false;
+    it.values = values;
+    this.save();
+    this.render();
+    return true;
   }
 
   private t3d = 0;
@@ -968,10 +1005,12 @@ export class Planner {
     const [fx, fy] = toPlan({ ...base, c: 0, r: 0 }, 0, 1); // forward, in plan cells
     const t = Math.round(((p.x - g.ox) / PITCH - 0.5 - d.c0!) * fx + ((p.y - g.oy) / PITCH - 0.5 - d.r0!) * fy);
     const len0 = d.len0!;
+    const kind = KINDS[it.part];
+    const lo = kind.minLen ?? 1, hi = kind.split === false ? Math.max(lo, maxRun(this.layout)) : 60;
     let len: number, c = d.c0!, r = d.r0!;
-    if (d.end === "end") len = Math.max(1, Math.min(60, t + 1));
+    if (d.end === "end") len = Math.max(lo, Math.min(hi, t + 1));
     else {
-      const k = Math.min(len0 - 1, Math.max(len0 - 60, t)); // new start, in cells from the old one
+      const k = Math.min(len0 - lo, Math.max(len0 - hi, t)); // new start, in cells from the old one
       len = len0 - k;
       [c, r] = toPlan(base, 0, k);
     }
@@ -1004,10 +1043,10 @@ export class Planner {
     const stretch = KINDS[it.part]?.stretch;
     if (stretch) {
       const mm = ([c, r]: [number, number]) => [g.ox + (c + 0.5) * PITCH, g.oy + (r + 0.5) * PITCH];
-      // Side cutouts, as a pale bar along the wall.
+      // Side cutouts, as a pale bar along the wall. The plan is seen from below, so the part's left wall is on the right.
       const W = itemWidth(it);
       for (const pc of itemPieces(it, this.layout))
-        for (const [k, sx] of [["Cutouts_Left", -0.4], ["Cutouts_Right", W - 0.6]] as const) {
+        for (const [k, sx] of [["Cutouts_Left", W - 0.6], ["Cutouts_Right", -0.4]] as const) {
           const v = pc.values[k];
           if (!Array.isArray(v)) continue;
           for (const j of v) {
